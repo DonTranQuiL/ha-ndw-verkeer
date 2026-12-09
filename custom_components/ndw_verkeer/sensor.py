@@ -1,98 +1,199 @@
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+"""Sensors for NDW Verkeer."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.const import EntityCategory
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, MANUFACTURER
+from .coordinator import NDWConfigEntry, NDWVerkeerCoordinator
+from .entity import NDWEntity
+
+PARALLEL_UPDATES = 0
+
+# Big lists stay out of the recorder database.
+_BIG_ATTRIBUTES = frozenset({"items", "history", "incidents", "feeds"})
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][entry.entry_id]
-
-    entities = [
-        NDWSensor(coordinator, entry),
-        NDWDiagnosticSensor(
-            coordinator, entry, "last_update_status", "Last Update Status"
-        ),
-        NDWDiagnosticSensor(
-            coordinator,
-            entry,
-            "last_update_time",
-            "Last Update Time",
-            SensorDeviceClass.TIMESTAMP,
-        ),
-        NDWDiagnosticSensor(coordinator, entry, "error_count", "Consecutive Errors"),
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: NDWConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the sensors."""
+    coordinator = entry.runtime_data
+    entities: list[SensorEntity] = [
+        NDWMainSensor(coordinator),
+        NDWActiveSensor(coordinator),
+        NDWStatusSensor(coordinator),
+        NDWLastUpdateSensor(coordinator),
+        NDWErrorCountSensor(coordinator),
     ]
+    if coordinator.include_incidents:
+        entities.append(NDWIncidentSensor(coordinator))
     async_add_entities(entities)
 
 
-class NDWSensor(CoordinatorEntity, SensorEntity):
-    _attr_has_entity_name = True
+class NDWMainSensor(NDWEntity, SensorEntity):
+    """Master sensor: state = type of the first item (1.0.x compatible).
 
-    def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_name = None  # Hoofdsensor krijgt de naam van het apparaat
-        self._attr_unique_id = f"{entry.entry_id}_latest_hinder"
-        self._attr_icon = "mdi:traffic-cone"
+    ``items`` holds the full filtered list for the dashboard card.
+    """
 
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": f"NDW Verkeer ({entry.data['instance_name']})",
-            "manufacturer": MANUFACTURER,
-            "model": "DATEX II XML Feed",
-        }
+    _attr_name = None
+    _attr_translation_key = "situations"
+    _unrecorded_attributes = _BIG_ATTRIBUTES
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        # Unique id kept from 1.0.x so the entity id does not change.
+        super().__init__(coordinator, "latest_hinder")
 
     @property
-    def native_value(self):
-        if self.coordinator.data and len(self.coordinator.data) > 0:
-            return self.coordinator.data[0].get("type", "Hinder gevonden")
-        return "Geen meldingen"
+    def native_value(self) -> str:
+        items = self.coordinator.data.items
+        return items[0].get("type", "Hinder gevonden") if items else "Geen meldingen"
 
     @property
-    def extra_state_attributes(self):
-        if not self.coordinator.data:
-            return {}
-
-        latest = self.coordinator.data[0]
-        items = list(self.coordinator.data)
-        return {
-            "id": latest.get("id", ""),
-            "type": latest.get("type", ""),
-            "start": latest.get("start", "Onbekend"),
-            "end": latest.get("end", "Onbekend"),
-            "description": latest.get("description", ""),
-            "location": latest.get("location", ""),
-            "municipality": latest.get("municipality", ""),
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
+        items = data.items
+        attrs: dict[str, Any] = {
             "count": len(items),
-            # Full list for the Lovelace card. Prefer recorder exclude on this entity.
+            "active_count": sum(1 for i in items if i.get("active")),
+            "near_count": sum(1 for i in items if i.get("near")),
+            "radius_km": self.coordinator.radius_km
+            if self.coordinator.home is not None
+            else 0,
             "items": items,
-            # Remaining matches (legacy). Prefer items for new dashboards.
+            # 1.0.x: remaining matches after the first one.
             "history": items[1:],
+            "incidents": data.incidents,
+            # For the Lovelace card: where "home" is, what counts as nearby
+            # and how the last check of every feed went.
+            "near_km": self.coordinator.near_km,
+            "status": data.status,
+            "last_success": self.coordinator.last_success.isoformat()
+            if self.coordinator.last_success
+            else None,
+            "feeds": self.coordinator.feed_summary(),
         }
+        if self.coordinator.home is not None:
+            attrs["home_latitude"], attrs["home_longitude"] = self.coordinator.home
+        if items:
+            latest = items[0]
+            for key in ("id", "type", "start", "end", "description", "location"):
+                attrs[key] = latest.get(key, "")
+            attrs["municipality"] = latest.get("municipality", "")
+        return attrs
 
 
-class NDWDiagnosticSensor(CoordinatorEntity, SensorEntity):
-    _attr_has_entity_name = True
+class NDWActiveSensor(NDWEntity, SensorEntity):
+    """Number of situations that are active right now."""
+
+    _attr_translation_key = "active"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        super().__init__(coordinator, "active")
+
+    @property
+    def native_value(self) -> int:
+        return sum(1 for i in self.coordinator.data.items if i.get("active"))
+
+
+class NDWIncidentSensor(NDWEntity, SensorEntity):
+    """Live incidents (accidents, broken-down vehicles, jams) in the area."""
+
+    _attr_translation_key = "incidents"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"items"})
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        super().__init__(coordinator, "incidents")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.incidents)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        incidents = self.coordinator.data.incidents
+        attrs: dict[str, Any] = {"items": incidents}
+        if incidents:
+            nearest = incidents[0]
+            attrs["nearest_location"] = nearest.get("location", "")
+            attrs["nearest_distance_km"] = nearest.get("distance_km")
+        return attrs
+
+
+class _DiagnosticSensor(NDWEntity, SensorEntity):
+    """Diagnostics stay available when updates fail, so the failure shows."""
+
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, coordinator, entry, key, name, device_class=None):
-        super().__init__(coordinator)
-        self.key = key
-        self._attr_name = name
-        self._attr_unique_id = f"{entry.entry_id}_diag_{key}"
-        self._attr_device_class = device_class
+    @property
+    def available(self) -> bool:
+        return True
 
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": f"NDW Verkeer ({entry.data['instance_name']})",
-            "manufacturer": MANUFACTURER,
-            "model": "DATEX II XML Feed",
-        }
+
+class NDWStatusSensor(_DiagnosticSensor):
+    """ok / partial / error for the last update round."""
+
+    _attr_translation_key = "last_update_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["ok", "partial", "error"]
+    _unrecorded_attributes = frozenset({"feeds"})
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        super().__init__(coordinator, "diag_last_update_status")
 
     @property
-    def native_value(self):
-        if self.key == "last_update_status":
-            return "OK" if self.coordinator.last_update_success_timestamp else "Error"
-        if self.key == "last_update_time":
-            return self.coordinator.last_update_success_timestamp
-        if self.key == "error_count":
-            return self.coordinator.error_count
+    def native_value(self) -> str:
+        if not self.coordinator.last_update_success:
+            return "error"
+        return self.coordinator.data.status if self.coordinator.data else "error"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        attrs: dict[str, Any] = {
+            f"feed_{key}": state.last_error or state.last_status
+            for key, state in self.coordinator.feeds.items()
+        }
+        attrs["feeds"] = self.coordinator.feed_summary()
+        return attrs
+
+
+class NDWLastUpdateSensor(_DiagnosticSensor):
+    """Time of the last update round in which NDW answered."""
+
+    _attr_translation_key = "last_update_time"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        super().__init__(coordinator, "diag_last_update_time")
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.coordinator.last_success
+
+
+class NDWErrorCountSensor(_DiagnosticSensor):
+    """Consecutive update rounds with at least one failed feed."""
+
+    _attr_translation_key = "error_count"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
+        super().__init__(coordinator, "diag_error_count")
+
+    @property
+    def native_value(self) -> int:
+        return self.coordinator.error_count

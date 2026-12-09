@@ -1,98 +1,109 @@
-from unittest.mock import MagicMock
+"""Entities: one device, translated names, states and attributes."""
 
-import pytest
-from homeassistant.const import EntityCategory
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from __future__ import annotations
 
-from custom_components.ndw_verkeer.const import DOMAIN, MANUFACTURER
-from custom_components.ndw_verkeer.sensor import NDWDiagnosticSensor, NDWSensor
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.ndw_verkeer.const import DOMAIN
 
-@pytest.fixture
-def mock_coordinator():
-    coordinator = MagicMock()
-    coordinator.data = [
-        {
-            "id": "12345",
-            "start": "2026-05-19T10:00:00Z",
-            "end": "Onbekend",
-            "description": "File door ongeval",
-            "type": "Ongeval",
-            "location": "A2",
-            "municipality": "Gemeente Utrecht",
-        }
-    ]
-    coordinator.last_update_success_timestamp = "2026-05-19T11:49:00Z"
-    coordinator.error_count = 0
-    return coordinator
+from .conftest import make_entry, mock_feeds
 
 
-@pytest.fixture
-def mock_entry():
-    return MockConfigEntry(
-        domain=DOMAIN,
-        entry_id="test_entry_id",
-        data={"instance_name": "Test Regio", "search_terms": "Test"},
-        options={"scan_interval": 300},
+async def _setup(hass, aioclient_mock, **opts):
+    mock_feeds(aioclient_mock)
+    entry = make_entry(**opts)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_entities_share_one_named_device(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    entry = await _setup(hass, aioclient_mock)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert len(devices) == 1
+    device = devices[0]
+    assert (DOMAIN, entry.entry_id) in device.identifiers
+    assert device.name == "NDW Verkeer (Kerkrade)"
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert {e.device_id for e in entities} == {device.id}
+    assert {e.entity_id for e in entities} == {
+        "sensor.ndw_verkeer_kerkrade",
+        "sensor.ndw_verkeer_kerkrade_active_situations",
+        "sensor.ndw_verkeer_kerkrade_live_incidents",
+        "sensor.ndw_verkeer_kerkrade_last_update_status",
+        "sensor.ndw_verkeer_kerkrade_last_update_time",
+        "sensor.ndw_verkeer_kerkrade_consecutive_errors",
+        "binary_sensor.ndw_verkeer_kerkrade_traffic_disruption_nearby",
+    }
+    # 1.0.x unique ids are unchanged.
+    assert any(e.unique_id == f"{entry.entry_id}_latest_hinder" for e in entities)
+
+
+async def test_main_sensor(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    await _setup(hass, aioclient_mock)
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+    assert state.state == "RoadOrCarriagewayOrLaneManagement"
+    attrs = state.attributes
+    assert attrs["count"] == len(attrs["items"]) == 6  # 4 planned + 2 closures
+    assert attrs["history"] == attrs["items"][1:]
+    first = attrs["items"][0]
+    for key in ("location", "start", "end", "start_iso", "distance_km", "active"):
+        assert key in first
+    # What the Lovelace card needs besides the items.
+    assert attrs["status"] == "ok"
+    assert attrs["near_km"] == 1.0
+    assert (attrs["home_latitude"], attrs["home_longitude"]) == (50.866, 6.063)
+    assert attrs["last_success"]
+    assert {f["state"] for f in attrs["feeds"].values()} == {"fresh"}
+    assert all("feed" in i for i in attrs["items"])
+    status = hass.states.get("sensor.ndw_verkeer_kerkrade_last_update_status")
+    assert status.attributes["feeds"]["planned"]["http_status"] == 200
+    assert status.attributes["feed_planned"] == 200
+    assert hass.states.get("sensor.ndw_verkeer_kerkrade_active_situations").state == "4"
+    assert (
+        hass.states.get("sensor.ndw_verkeer_kerkrade_last_update_status").state == "ok"
     )
 
 
-def test_ndw_sensor_with_data(mock_coordinator, mock_entry):
-    """Test the main NDW sensor populates correctly when incidents exist."""
-    sensor = NDWSensor(mock_coordinator, mock_entry)
-
-    assert sensor.unique_id == "test_entry_id_latest_hinder"
-    assert sensor.icon == "mdi:traffic-cone"
-    assert sensor.device_info["name"] == "NDW Verkeer (Test Regio)"
-    assert sensor.device_info["manufacturer"] == MANUFACTURER
-
-    # State mapping tests
-    assert sensor.native_value == "Ongeval"
-
-    # Attribute mapping tests
-    attrs = sensor.extra_state_attributes
-    assert attrs["id"] == "12345"
-    assert attrs["description"] == "File door ongeval"
-    assert attrs["location"] == "A2"
-    assert attrs["municipality"] == "Gemeente Utrecht"
-    assert attrs["start"] == "2026-05-19T10:00:00Z"
-    assert attrs["items"][0]["location"] == "A2"
-    assert attrs["history"] == []
-
-
-def test_ndw_sensor_no_data(mock_coordinator, mock_entry):
-    """Test the main NDW sensor fallback when no incidents are active."""
-    mock_coordinator.data = []
-    sensor = NDWSensor(mock_coordinator, mock_entry)
-
-    assert sensor.native_value == "Geen meldingen"
-    assert sensor.extra_state_attributes == {}
-
-
-def test_ndw_diagnostic_sensor_status(mock_coordinator, mock_entry):
-    """Test diagnostic sensor handles connection status logic."""
-    sensor = NDWDiagnosticSensor(
-        mock_coordinator, mock_entry, "last_update_status", "Last Update Status"
+async def test_nearby_binary_sensor(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    await _setup(hass, aioclient_mock, near_km=2.0)
+    state = hass.states.get(
+        "binary_sensor.ndw_verkeer_kerkrade_traffic_disruption_nearby"
     )
-
-    assert sensor.unique_id == "test_entry_id_diag_last_update_status"
-    assert sensor.entity_category == EntityCategory.DIAGNOSTIC
-    assert sensor.native_value == "OK"
-
-    # Simulate a network drop
-    mock_coordinator.last_update_success_timestamp = None
-    assert sensor.native_value == "Error"
+    assert state.state == "on"  # Peschbeemdenstraat, 1.7 km, active
+    assert state.attributes["count"] == 1
+    assert "Peschbeemdenstraat Kerkrade" in state.attributes["locations"][0]
 
 
-def test_ndw_diagnostic_sensor_time_and_errors(mock_coordinator, mock_entry):
-    """Test diagnostic sensors output exact update times and error counts."""
-    time_sensor = NDWDiagnosticSensor(
-        mock_coordinator, mock_entry, "last_update_time", "Last Update Time"
+async def test_no_incident_sensor_when_disabled(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    await _setup(hass, aioclient_mock, include_incidents=False)
+    assert hass.states.get("sensor.ndw_verkeer_kerkrade_live_incidents") is None
+    from custom_components.ndw_verkeer.const import FEED_LIVE
+
+    assert FEED_LIVE not in {str(c[1]) for c in aioclient_mock.mock_calls}
+
+
+async def test_incidents_in_radius(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    # Home on the A67 near Eersel, where the sample has a broken-down vehicle.
+    await hass.config.async_update(latitude=51.3776, longitude=5.3353)
+    await _setup(hass, aioclient_mock)
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade_live_incidents")
+    assert state.state == "1"
+    assert state.attributes["nearest_location"] == "A67 Eersel (afrit)"
+    near = hass.states.get(
+        "binary_sensor.ndw_verkeer_kerkrade_traffic_disruption_nearby"
     )
-    assert time_sensor.native_value == "2026-05-19T11:49:00Z"
-
-    mock_coordinator.error_count = 5
-    error_sensor = NDWDiagnosticSensor(
-        mock_coordinator, mock_entry, "error_count", "Consecutive Errors"
-    )
-    assert error_sensor.native_value == 5
+    assert near.state == "on"

@@ -1,132 +1,190 @@
-"""Config flow for NDW Verkeershinder integration."""
+"""Config flow for NDW Verkeer."""
 
-import logging
+from __future__ import annotations
+
+from typing import Any
 
 import voluptuous as vol
-from homeassistant import config_entries
-from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector
 
 from .const import (
+    CONF_INCLUDE_INCIDENTS,
     CONF_INSTANCE_NAME,
+    CONF_LOCATION,
+    CONF_NEAR_KM,
+    CONF_RADIUS_KM,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
+    CONF_USE_HOME,
+    DEFAULT_NEAR_KM,
+    DEFAULT_RADIUS_KM,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    ENTRY_VERSION,
+    MAX_RADIUS_KM,
+    MAX_SCAN_INTERVAL,
+    MIN_SCAN_INTERVAL,
+)
+from .coordinator import split_terms
+
+OPTION_KEYS = (
+    CONF_RADIUS_KM,
+    CONF_NEAR_KM,
+    CONF_SEARCH_TERMS,
+    CONF_USE_HOME,
+    CONF_LOCATION,
+    CONF_INCLUDE_INCIDENTS,
+    CONF_SCAN_INTERVAL,
 )
 
-_LOGGER = logging.getLogger(__name__)
 
-MIN_SCAN_INTERVAL_SECONDS = (
-    300  # Minimaal 5 minuten om NDW servers niet te overbelasten
-)
+def _home(hass: HomeAssistant) -> dict[str, float]:
+    return {"latitude": hass.config.latitude, "longitude": hass.config.longitude}
 
 
-def validate_scan_interval(scan_interval: int) -> bool:
-    return scan_interval >= MIN_SCAN_INTERVAL_SECONDS
+def _has_home(hass: HomeAssistant) -> bool:
+    lat, lon = hass.config.latitude, hass.config.longitude
+    return lat is not None and lon is not None and not (lat == 0 and lon == 0)
 
 
-def validate_search_terms(terms: str) -> bool:
-    return bool(terms.strip())
-
-
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    VERSION = 1
-
-    async def async_step_user(self, user_input=None) -> FlowResult:
-        errors = {}
-        if user_input is not None:
-            instance_name = user_input.get(CONF_INSTANCE_NAME)
-            search_terms = user_input.get(CONF_SEARCH_TERMS)
-            scan_interval = user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-
-            if not instance_name:
-                errors[CONF_INSTANCE_NAME] = "required"
-            if not search_terms:
-                errors[CONF_SEARCH_TERMS] = "required"
-            if not validate_scan_interval(scan_interval):
-                errors[CONF_SCAN_INTERVAL] = "invalid_scan_interval"
-
-            if not errors:
-                for entry in self._async_current_entries():
-                    if entry.data.get(CONF_INSTANCE_NAME) == instance_name:
-                        return self.async_abort(reason="already_configured")
-
-                if validate_search_terms(search_terms):
-                    return self.async_create_entry(
-                        title=f"NDW Verkeer ({instance_name})",
-                        data={
-                            CONF_INSTANCE_NAME: instance_name,
-                            CONF_SEARCH_TERMS: search_terms,
-                        },
-                        options={
-                            CONF_SCAN_INTERVAL: scan_interval,
-                            CONF_SEARCH_TERMS: search_terms,  # Ook in options voor snelle wijzigingen
-                        },
-                    )
-                else:
-                    errors["base"] = "invalid_terms"
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(CONF_INSTANCE_NAME): str,
-                vol.Required(CONF_SEARCH_TERMS, default="Gemeente, wegnummer"): str,
-                vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
-            }
+def _filter_schema(hass: HomeAssistant, current: dict[str, Any]) -> dict:
+    km = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0,
+            max=MAX_RADIUS_KM,
+            step=0.5,
+            unit_of_measurement="km",
+            mode=selector.NumberSelectorMode.BOX,
         )
+    )
+    return {
+        vol.Required(
+            CONF_RADIUS_KM, default=current.get(CONF_RADIUS_KM, DEFAULT_RADIUS_KM)
+        ): km,
+        vol.Required(
+            CONF_NEAR_KM, default=current.get(CONF_NEAR_KM, DEFAULT_NEAR_KM)
+        ): km,
+        vol.Optional(
+            CONF_SEARCH_TERMS,
+            description={"suggested_value": current.get(CONF_SEARCH_TERMS, "")},
+        ): selector.TextSelector(),
+        vol.Required(
+            CONF_USE_HOME, default=current.get(CONF_USE_HOME, True)
+        ): selector.BooleanSelector(),
+        vol.Optional(
+            CONF_LOCATION, default=current.get(CONF_LOCATION) or _home(hass)
+        ): selector.LocationSelector(selector.LocationSelectorConfig(radius=False)),
+        vol.Required(
+            CONF_INCLUDE_INCIDENTS, default=current.get(CONF_INCLUDE_INCIDENTS, True)
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_SCAN_INTERVAL,
+            default=current.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=MIN_SCAN_INTERVAL,
+                max=MAX_SCAN_INTERVAL,
+                step=60,
+                unit_of_measurement="s",
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        ),
+    }
+
+
+def _validate(hass: HomeAssistant, user_input: dict[str, Any]) -> dict[str, str]:
+    """Shared checks for the user step and the options flow."""
+    errors: dict[str, str] = {}
+    radius = float(user_input.get(CONF_RADIUS_KM) or 0)
+    terms = split_terms(user_input.get(CONF_SEARCH_TERMS))
+    if radius <= 0 and not terms:
+        errors["base"] = "radius_or_terms"
+    if radius > 0 and user_input.get(CONF_USE_HOME, True) and not _has_home(hass):
+        errors[CONF_USE_HOME] = "no_home_location"
+    if radius > 0 and not user_input.get(CONF_USE_HOME, True):
+        loc = user_input.get(CONF_LOCATION) or {}
+        if "latitude" not in loc or "longitude" not in loc:
+            errors[CONF_LOCATION] = "no_location"
+    scan = int(user_input.get(CONF_SCAN_INTERVAL) or 0)
+    if not MIN_SCAN_INTERVAL <= scan <= MAX_SCAN_INTERVAL:
+        errors[CONF_SCAN_INTERVAL] = "invalid_scan_interval"
+    return errors
+
+
+def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
+    options = {key: user_input[key] for key in OPTION_KEYS if key in user_input}
+    options[CONF_SEARCH_TERMS] = ", ".join(
+        t.strip()
+        for t in str(user_input.get(CONF_SEARCH_TERMS) or "").split(",")
+        if t.strip()
+    )
+    options[CONF_SCAN_INTERVAL] = int(
+        options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    )
+    options[CONF_RADIUS_KM] = float(options.get(CONF_RADIUS_KM, 0))
+    options[CONF_NEAR_KM] = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
+    return options
+
+
+class NDWVerkeerConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for NDW Verkeer."""
+
+    VERSION = ENTRY_VERSION
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = str(user_input.get(CONF_INSTANCE_NAME) or "").strip()
+            if not name:
+                errors[CONF_INSTANCE_NAME] = "required"
+            errors.update(_validate(self.hass, user_input))
+            if not errors:
+                self._async_abort_entries_match({CONF_INSTANCE_NAME: name})
+                return self.async_create_entry(
+                    title=f"NDW Verkeer ({name})",
+                    data={CONF_INSTANCE_NAME: name},
+                    options=_clean(user_input),
+                )
+        current = user_input or {}
+        schema = {
+            vol.Required(
+                CONF_INSTANCE_NAME, default=current.get(CONF_INSTANCE_NAME, "")
+            ): selector.TextSelector(),
+            **_filter_schema(self.hass, current),
+        }
         return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors
+            step_id="user", data_schema=vol.Schema(schema), errors=errors
         )
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
-        # Lege return om de 500 Internal Server Error te voorkomen!
-        return OptionsFlowHandler()
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return NDWVerkeerOptionsFlow()
 
 
-class OptionsFlowHandler(config_entries.OptionsFlow):
-    async def async_step_init(self, user_input=None) -> FlowResult:
+class NDWVerkeerOptionsFlow(OptionsFlow):
+    """Change the filter and the update interval."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            scan_interval = user_input.get(CONF_SCAN_INTERVAL)
-            if not validate_scan_interval(scan_interval):
-                return self.async_show_form(
-                    step_id="init",
-                    data_schema=vol.Schema(
-                        {
-                            vol.Required(
-                                CONF_SEARCH_TERMS,
-                                default=self.config_entry.options.get(
-                                    CONF_SEARCH_TERMS,
-                                    self.config_entry.data.get(CONF_SEARCH_TERMS),
-                                ),
-                            ): str,
-                            vol.Required(
-                                CONF_SCAN_INTERVAL,
-                                default=self.config_entry.options.get(
-                                    CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
-                                ),
-                            ): int,
-                        }
-                    ),
-                    errors={CONF_SCAN_INTERVAL: "invalid_scan_interval"},
-                )
-            return self.async_create_entry(title="", data=user_input)
-
-        options_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_SEARCH_TERMS,
-                    default=self.config_entry.options.get(
-                        CONF_SEARCH_TERMS, self.config_entry.data.get(CONF_SEARCH_TERMS)
-                    ),
-                ): str,
-                vol.Required(
-                    CONF_SCAN_INTERVAL,
-                    default=self.config_entry.options.get(
-                        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
-                    ),
-                ): int,
-            }
+            errors = _validate(self.hass, user_input)
+            if not errors:
+                return self.async_create_entry(data=_clean(user_input))
+        current = user_input or dict(self.config_entry.options)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(_filter_schema(self.hass, current)),
+            errors=errors,
         )
-        return self.async_show_form(step_id="init", data_schema=options_schema)

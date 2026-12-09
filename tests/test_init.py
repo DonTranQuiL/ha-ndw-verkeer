@@ -1,150 +1,181 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+"""Setup, unload, migration and actions."""
+
+from __future__ import annotations
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.ndw_verkeer import (
-    async_setup,
-    async_setup_entry,
-    async_unload_entry,
-    update_listener,
+from custom_components.ndw_verkeer.const import (
+    CONF_INCLUDE_INCIDENTS,
+    CONF_INSTANCE_NAME,
+    CONF_RADIUS_KM,
+    CONF_SCAN_INTERVAL,
+    CONF_SEARCH_TERMS,
+    DOMAIN,
 )
-from custom_components.ndw_verkeer.const import DOMAIN, PLATFORMS
+
+from .conftest import make_entry, mock_feeds
 
 
-@pytest.fixture
-def mock_coordinator():
-    """Mock NDWVerkeerCoordinator so setup does not touch disk or the network."""
-    with patch(
-        "custom_components.ndw_verkeer.NDWVerkeerCoordinator"
-    ) as mock_coord_class:
-        mock_coord = MagicMock()
-        mock_coord.cache.load_cache_bundle = MagicMock(return_value=([], {}, []))
-        mock_coord.cache.clear_cache = MagicMock()
-        mock_coord.clear_debug_file = MagicMock()
-        mock_coord.search_terms = []
-        mock_coord._is_first_run = True
-        mock_coord.async_config_entry_first_refresh = AsyncMock()
-        mock_coord.async_request_refresh = AsyncMock()
-
-        mock_coord_class.return_value = mock_coord
-        yield mock_coord_class
+async def test_setup_and_unload(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    mock_feeds(aioclient_mock)
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.services.has_service(DOMAIN, "refresh")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
 
 
-@pytest.mark.asyncio
-async def test_async_setup_and_unload_entry(hass: HomeAssistant, mock_coordinator):
-    """Test successful setup and unload of the integration."""
+async def test_migrate_v1_entry_gets_radius_around_home(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """A 1.0.x entry gets the 10 km radius around home; terms become a fallback."""
+    mock_feeds(aioclient_mock)
+    legacy_cache = hass.config.path(".ndw_verkeer_Oud.json")
+    legacy_debug = hass.config.path(".ndw_verkeer_debug_Oud.txt")
+    for path in (legacy_cache, legacy_debug):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[]")
     entry = MockConfigEntry(
-        domain=DOMAIN, data={"instance_name": "Test"}, options={"scan_interval": 300}
+        domain=DOMAIN,
+        title="NDW Verkeer (Oud)",
+        version=1,
+        data={CONF_INSTANCE_NAME: "Oud", CONF_SEARCH_TERMS: "Emmen"},
+        options={CONF_SEARCH_TERMS: "Emmen", CONF_SCAN_INTERVAL: 18000},
     )
     entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
-        return_value=True,
-    ) as mock_forward:
-        assert await async_setup(hass, {}) is True
-        assert await async_setup_entry(hass, entry) is True
+    assert entry.version == 3
+    assert entry.data == {CONF_INSTANCE_NAME: "Oud"}
+    assert entry.options[CONF_RADIUS_KM] == 10.0
+    assert entry.options[CONF_SEARCH_TERMS] == "Emmen"
+    assert entry.options[CONF_SCAN_INTERVAL] == 3600  # old 5 h default
+    assert entry.options[CONF_INCLUDE_INCIDENTS] is True
+    ids = [i["id"] for i in entry.runtime_data.data.items]
+    # Emmen is 190 km away: the radius decides for located situations.
+    assert "NDW03_653976" not in ids
+    assert "NDW03_649318" in ids  # Kerkrade, 1.7 km
+    import os
 
-        assert DOMAIN in hass.data
-        assert entry.entry_id in hass.data[DOMAIN]
-        mock_forward.assert_called_once_with(entry, PLATFORMS)
-        assert hass.services.has_service(DOMAIN, "refresh")
-        assert hass.services.has_service(DOMAIN, "clear_files")
-
-        mock_coord = mock_coordinator.return_value
-        mock_coord.cache.load_cache_bundle.assert_called_once()
-        mock_coord.async_config_entry_first_refresh.assert_awaited_once()
-
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_unload_platforms",
-        return_value=True,
-    ) as mock_unload:
-        assert await async_unload_entry(hass, entry) is True
-        assert entry.entry_id not in hass.data[DOMAIN]
-        mock_unload.assert_called_once_with(entry, PLATFORMS)
+    # The migration deletes the 1.0.x cache and debug files in /config.
+    assert not os.path.exists(legacy_cache)
+    assert not os.path.exists(legacy_debug)
+    # Entity ids from 1.0.x are kept.
+    assert hass.states.get("sensor.ndw_verkeer_oud") is not None
 
 
-@pytest.mark.asyncio
-async def test_update_listener(hass: HomeAssistant):
-    """Test the update listener successfully requests an entry reload."""
-    entry = MockConfigEntry(domain=DOMAIN, data={"instance_name": "Test"})
-
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_reload", return_value=True
-    ) as mock_reload:
-        await update_listener(hass, entry)
-        mock_reload.assert_called_once_with(entry.entry_id)
-
-
-@pytest.mark.asyncio
-async def test_services(hass: HomeAssistant, mock_coordinator):
-    """Test the custom registered services execute their coordinator methods."""
-    entry = MockConfigEntry(domain=DOMAIN, data={"instance_name": "Test"})
+@pytest.mark.parametrize("version", [1, 2])
+async def test_migrate_users_settings_huge_interval_and_placeholder_term(
+    hass: HomeAssistant, home, version: int
+) -> None:
+    """scan_interval 180000000 and terms "Kerkrade, wegnummer"."""
+    options = {CONF_SEARCH_TERMS: "Kerkrade, wegnummer", CONF_SCAN_INTERVAL: 180000000}
+    if version == 2:
+        options[CONF_RADIUS_KM] = 0.0  # what the first beta set
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=version,
+        data={CONF_INSTANCE_NAME: "GM"},
+        options=options,
+    )
     entry.add_to_hass(hass)
+    from custom_components.ndw_verkeer import async_migrate_entry
 
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
-        return_value=True,
-    ):
-        await async_setup(hass, {})
-        await async_setup_entry(hass, entry)
-
-    coord = hass.data[DOMAIN][entry.entry_id]
-
-    await hass.services.async_call(DOMAIN, "refresh", blocking=True)
-    assert coord._is_first_run is False
-    coord.async_request_refresh.assert_called_once()
-
-    await hass.services.async_call(DOMAIN, "clear_files", blocking=True)
-    coord.cache.clear_cache.assert_called_once()
-    coord.clear_debug_file.assert_called_once()
+    assert await async_migrate_entry(hass, entry)
+    assert entry.version == 3
+    assert entry.options[CONF_SCAN_INTERVAL] == 3600
+    assert entry.options[CONF_SEARCH_TERMS] == "Kerkrade"
+    assert entry.options[CONF_RADIUS_KM] == 10.0
 
 
-@pytest.mark.asyncio
-async def test_setup_entry_changed_terms_drops_feed_state(
-    hass: HomeAssistant, mock_coordinator
-):
-    """Changed search terms must discard cached situations and ETag state."""
-    mock_coord = mock_coordinator.return_value
-    mock_coord.search_terms = ["A12"]
-    mock_coord.cache.load_cache_bundle = MagicMock(
-        return_value=(
-            [{"id": "old"}],
-            {"https://feed": {"etag": "x", "situations": [{"id": "old"}]}},
-            ["A2"],
+async def test_migrate_v2_keeps_explicit_radius(hass: HomeAssistant, home) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_INSTANCE_NAME: "GM"},
+        options={CONF_RADIUS_KM: 5.0, CONF_SEARCH_TERMS: "GEMEENTE, Wegnummer, A76"},
+    )
+    entry.add_to_hass(hass)
+    from custom_components.ndw_verkeer import async_migrate_entry
+
+    assert await async_migrate_entry(hass, entry)
+    assert entry.options[CONF_RADIUS_KM] == 5.0
+    assert entry.options[CONF_SEARCH_TERMS] == "A76"
+    assert entry.options[CONF_SCAN_INTERVAL] == 3600
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (180000000, 3600),
+        (18000, 3600),
+        (600, 900),
+        (7200, 7200),
+        (86400, 86400),
+        ("nonsense", 3600),
+        (None, 3600),
+    ],
+)
+def test_migrate_scan_interval(raw, expected) -> None:
+    from custom_components.ndw_verkeer.const import normalize_scan_interval
+
+    assert normalize_scan_interval(raw) == expected
+
+
+async def test_migrate_keeps_custom_interval(hass: HomeAssistant, home) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        data={CONF_INSTANCE_NAME: "X", CONF_SEARCH_TERMS: "a"},
+        options={CONF_SEARCH_TERMS: "a", CONF_SCAN_INTERVAL: 600},
+    )
+    entry.add_to_hass(hass)
+    from custom_components.ndw_verkeer import async_migrate_entry
+
+    assert await async_migrate_entry(hass, entry)
+    assert entry.options[CONF_SCAN_INTERVAL] == 900  # raised to the new minimum
+
+
+async def test_migrate_from_future_version_fails(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, version=4, data={CONF_INSTANCE_NAME: "X"})
+    entry.add_to_hass(hass)
+    from custom_components.ndw_verkeer import async_migrate_entry
+
+    assert not await async_migrate_entry(hass, entry)
+
+
+async def test_actions(hass: HomeAssistant, aioclient_mock, home, frozen_now) -> None:
+    mock_feeds(aioclient_mock)
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+    assert aioclient_mock.call_count == 3
+
+    aioclient_mock.clear_requests()
+    mock_feeds(aioclient_mock)
+    await hass.services.async_call(
+        DOMAIN, "clear_files", {"config_entry_id": entry.entry_id}, blocking=True
+    )
+    # Cache cleared: unconditional downloads.
+    assert all("If-None-Match" not in call[3] for call in aioclient_mock.mock_calls)
+    assert entry.runtime_data.data.items
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "refresh", {"config_entry_id": "nope"}, blocking=True
         )
-    )
-    entry = MockConfigEntry(domain=DOMAIN, data={"instance_name": "Test"})
-    entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
-        return_value=True,
-    ):
-        assert await async_setup_entry(hass, entry) is True
-    assert mock_coord._feed_state == {}
-    assert mock_coord.last_data == []
-    assert mock_coord._is_first_run is False
-
-
-@pytest.mark.asyncio
-async def test_setup_entry_same_terms_keeps_feed_state(
-    hass: HomeAssistant, mock_coordinator
-):
-    """Unchanged search terms keep the cache for conditional requests."""
-    mock_coord = mock_coordinator.return_value
-    mock_coord.search_terms = ["A2"]
-    state = {"https://feed": {"etag": "x", "situations": [{"id": "s"}]}}
-    mock_coord.cache.load_cache_bundle = MagicMock(
-        return_value=([{"id": "s"}], state, ["A2"])
-    )
-    entry = MockConfigEntry(domain=DOMAIN, data={"instance_name": "Test"})
-    entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
-        return_value=True,
-    ):
-        assert await async_setup_entry(hass, entry) is True
-    assert mock_coord._feed_state == state
-    assert mock_coord.last_data == [{"id": "s"}]
