@@ -77,9 +77,9 @@ This custom integration shows road works, closures, planned events and live inci
 
 This integration was created with significant collaboration, testing, and debugging from **TranQuiL (@Malosaaa)**.
 
-<p align="center"><img src="docs/card.png" alt="NDW Verkeer card with real NDW data around Utrecht" width="420"></p>
+<p align="center"><img src="docs/card.png" alt="The NDW Verkeer dashboard card with the map open, real NDW data around Amsterdam" width="420"></p>
 
-<sub>The card above, rendered with real NDW data of 9 December 2026 for a 10 km radius around Utrecht centre.</sub>
+<sub>The new dashboard card, rendered with real NDW data of 10 December 2026 for a 15 km radius around Amsterdam centre (not a real home).</sub>
 
 ## 🚀 Features
 
@@ -87,11 +87,12 @@ This integration was created with significant collaboration, testing, and debugg
 * ✅ **Nearby flag**: situations within the "nearby" distance (default 1 km) are marked and switch on a *Traffic disruption nearby* binary sensor, handy for automations.
 * ✅ **Live incidents**: optionally adds NDW's live feed (*actueel beeld*) with accidents, broken-down vehicles and jams, checked every 5 minutes.
 * ✅ **Search terms (optional fallback)**: road numbers, streets or places, comma separated (e.g. `A76, Heerlen`). The radius decides for every situation that has a location (GPS, or a road location from the VILD table). Search terms are only used for the few situations that have neither. If you set the radius to `0`, the radius is switched off and the search terms decide for everything, nationwide.
-* ✅ **Readable locations**: the street and place (e.g. `Peschbeemdenstraat Kerkrade`, `A76 Simpelveld (afrit)`) instead of only *Gemeente X*. When NDW gives no coordinates, the bundled VILD location table (NDW's road location codes) is used.
+* ✅ **Readable locations**: the street and place (e.g. `Middelburgstraat Heerlen`, `A76 Simpelveld (afrit)`) instead of only *Gemeente X*. When NDW gives no coordinates, the bundled VILD location table (NDW's road location codes) is used.
 * ✅ **Light on NDW and on your Home Assistant**: unchanged feeds are not downloaded again (HTTP ETag / 304), the XML is streamed and parsed in a worker thread, and only situations near you are processed fully. The national planning feed (14 MB compressed, about 11,000 situations) takes about 3 seconds and 25-30 MB of memory on a desktop CPU; expect a few times longer on a Raspberry Pi.
 * ✅ **Up to date with NDW**: a situation is shown as long as it is in the latest NDW feed and its end (the latest end across all its records) has not passed. It disappears as soon as NDW removes it from the feed or its end has passed. Situations without any end time stay as long as NDW keeps them in the feed.
 * ✅ **Local times**: start and end are shown in your Home Assistant time zone.
 * ✅ **Honest status**: when NDW cannot be reached the sensors become *unavailable* instead of showing stale data, and the diagnostic sensors show what failed.
+* ✅ **A new dashboard card**: *Live now*, *Close to home* and *Planned* tabs, status chips, feed status and an optional map. See [New dashboard card](#-new-dashboard-card).
 * ✅ **Dutch and English** for the setup screens, entities and the card.
 
 ## 🛠 Installation
@@ -127,7 +128,7 @@ Go to **Settings > Devices & services > Add integration** and search for **NDW V
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| Instance name | | Used in the device and entity names, e.g. `Kerkrade` gives `sensor.ndw_verkeer_kerkrade`. |
+| Instance name | | Used in the device and entity names, e.g. `Utrecht` gives `sensor.ndw_verkeer_utrecht`. |
 | Radius (km) | 10 | Keep situations within this distance. `0` = no radius (search terms only, nationwide). |
 | "Nearby" distance (km) | 1 | Situations this close are flagged `near` and switch on the nearby sensor. |
 | Search terms | empty | Optional, comma separated. Fallback for situations without a location. With radius `0`: term-only mode, nationwide. |
@@ -162,7 +163,9 @@ All entities belong to one device, *NDW Verkeer (&lt;instance&gt;)*.
 | :--- | :--- |
 | `items` | All situations, sorted by start. Used by the card. |
 | `incidents` | Live incidents, nearest first. |
-| `count`, `active_count`, `near_count`, `radius_km` | Totals. |
+| `count`, `active_count`, `near_count`, `radius_km`, `near_km` | Totals, the radius and the nearby distance. |
+| `status`, `last_success`, `feeds` | `ok` / `partial` / `error`, the time of the last good update and per feed `fresh` / `unchanged` (HTTP 304) / `error` with HTTP status, error and times. Also on the *last update status* sensor. |
+| `home_latitude`, `home_longitude` | The point the radius is measured from (used by the card map). |
 | `history` | Kept for 1.0 dashboards: `items` without the first one. |
 | `id`, `type`, `start`, `end`, `description`, `location`, `municipality` | The first situation, as in 1.0. |
 
@@ -176,6 +179,7 @@ Each item has:
 | `description`, `impact` | Text from NDW, in Dutch. |
 | `start`, `end` | Local time as `DD-MM-YYYY HH:MM` (`Onbekend` when open-ended). |
 | `start_iso`, `end_iso` | The same as ISO 8601 with time zone, for templates and automations. |
+| `feed`, `detour` | The NDW feed the item came from (`planned`, `closures` or `live`) and the detour text when NDW gives one (e.g. `Volg route K`). |
 | `active`, `next_start`, `next_end` | Active right now, and the next period for works that only run at night or on some days. |
 | `distance_km`, `near` | Distance from your location to the works, and whether it is within the nearby distance. |
 | `latitude`, `longitude`, `located_by` | A point of the works and how it was located: `gps`, `vild` (location code) or `text`. |
@@ -193,23 +197,98 @@ The `items`, `history` and `incidents` attributes are not stored in the recorder
 
 Go to **Settings > Devices & services > NDW Verkeer**, open the three dots (⋮) of your entry and choose **Download diagnostics**. The file shows per feed the last HTTP status, errors, how many situations were read and a sample of what matched (your location is left out). Attach it when you open an issue. There is no debug file in the integration folder any more.
 
-## 🎨 Lovelace card
+## 🎨 New dashboard card
 
-The card ships with the integration and **loads automatically**: you don't need to copy any file or add a dashboard resource. After installing or updating, restart Home Assistant and refresh your browser. If you added `/local/ndw_verkeer-card.js` as a resource by hand in an older version, remove that resource (and the file in `/config/www/`).
+<table>
+  <tr>
+    <td align="center"><img src="docs/card-live-map-light.png" alt="Live now with the map, light theme" width="320"><br><sub>Live now with the map (light)</sub></td>
+    <td align="center"><img src="docs/card-live-map-dark.png" alt="Live now with the map, dark theme" width="320"><br><sub>Live now with the map (dark)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/card-planned-light.png" alt="Planned tab, light theme" width="320"><br><sub>Planned (light)</sub></td>
+    <td align="center"><img src="docs/card-planned-dark.png" alt="Planned tab, dark theme" width="320"><br><sub>Planned (dark)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/card-settings-light.png" alt="Settings with the Accidents only switch, light theme" width="320"><br><sub>Settings with the <em>Accidents only</em> switch (light)</sub></td>
+    <td align="center"><img src="docs/card-settings-dark.png" alt="Settings with the Accidents only switch, dark theme" width="320"><br><sub>Settings with the <em>Accidents only</em> switch (dark)</sub></td>
+  </tr>
+</table>
+
+<sub>All screenshots use real NDW data of 10 December 2026 for a 15 km radius around Amsterdam centre.</sub>
+
+The card ships with the integration and **loads automatically** (it is bundled, so HACS installs it together with the integration): you don't need to copy any file or add a dashboard resource. After installing or updating, restart Home Assistant and refresh your browser. If you added `/local/ndw_verkeer-card.js` as a resource by hand in an older version, remove that resource (and the file in `/config/www/`).
+
+Add it from the card picker (**NDW Verkeer**, with a visual editor) or in YAML. Existing dashboards keep working: the card type `custom:ndw_verkeer-card` and its old options (`sort`, `default_date`, `date_mode`, `show_incidents`, `max_items`) are unchanged.
 
 ```yaml
 type: custom:ndw_verkeer-card
 entity: sensor.ndw_verkeer_<your_instance>
-# Optional:
-# title: Werk in de wijk
-# sort: distance            # distance | start_asc | start_desc | end_asc | end_desc
-# default_date: "2026-09-20"  # YYYY-MM-DD; leave out for all dates
-# date_mode: active         # active = running that day; starting = starts that day
-# show_incidents: true      # live incidents block
-# max_items: 80
+# Everything below is optional:
+# title: Traffic near me
+# sections: [live, near, planned]   # which tabs, in this order
+# default_section: auto             # auto | live | near | planned
+# mode: full                        # full | compact
+# max_items: 25                     # rows per tab before "Show more"
+# radius_km: 0                      # extra card-side radius filter, 0 = off
+# near_km: 1                        # override what "Close to home" means
+# planned_filter: upcoming          # upcoming | active | all
+# ending_soon_hours: 24
+# show_map: false                   # open the map from the start
+# show_incidents: true
+# sort: distance                    # distance | start_asc | start_desc | end_asc | end_desc
 ```
 
-The card shows live incidents at the top, then the situations with category, *Nu* (active now), the distance (red when nearby), the times, the impact and the description. Click a row for the full text. It follows the Home Assistant language (Dutch or English).
+### What it shows
+
+* **Live now**: live incidents (accidents, broken-down vehicles, obstructions, jams) plus the active items of NDW's temporary closures feed. When there is nothing live, the tab says so.
+* **Close to home**: everything within the nearby distance (1 km by default), highlighted. Active first, then by distance.
+* **Planned**: the planning feed sorted by start. By default the upcoming items; the chips in the tab switch to the active (running) works or to all.
+* **Per item**: type icon, road or street, place, distance from home, local start and end with relative labels (*vandaag*, *morgen*, *over 3 dagen*) and a status chip. Tap a row for the full description, the whole period, the source and the **detour text** when NDW gives one.
+* **Header**: counts per tab, when the data was last updated and the feed status. Tap the status chip for the result per feed.
+* **Map** (off by default; the map button switches it on, or `show_map: true`): your home, the radius, the nearby circle and a marker per item of the open tab; tap a marker to open its row. It uses free OpenStreetMap tiles, like Home Assistant's own map (dark theme included), only while the map is open. No other library or CDN is used.
+* **Settings** (the sliders icon): search, type and date filters, the sort order and the **Accidents only** switch (off by default). When on, only the sudden reports from the live feed are shown, in every tab and on the map; roadworks and closures are hidden. With the switch off, incidents appear on their own in *Live now* and disappear again when NDW no longer lists them.
+* **Compact or full**, light and dark themes (it follows your theme), small animations that are switched off with *reduce motion*, and Dutch or English like Home Assistant.
+
+### Status chips
+
+| Chip | Meaning |
+| :--- | :--- |
+| **Actief / Active** | In effect now (for works with day or night periods: the current period). |
+| **Gepland / Planned** | Has not started yet. |
+| **Eindigt binnenkort / Ending soon** | Active and ending within `ending_soon_hours` (24 h by default). |
+
+### Feed status in the header
+
+| Chip | Meaning |
+| :--- | :--- |
+| **Vers / Fresh** | NDW sent new data (HTTP 200) at the last check. |
+| **Ongewijzigd (304) / Unchanged (304)** | NDW said nothing changed since the last download; the data is current. |
+| **Deels / Partial** | At least one feed failed; the others (and the last good data of the failed one) are used. |
+| **Fout / Error** | All feeds failed, or the sensor is unavailable. |
+
+### All options
+
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `entity` | required | The main NDW Verkeer sensor (`sensor.ndw_verkeer_<instance>`). |
+| `title` | translated | Card title. |
+| `sections` | `[live, near, planned]` | The tabs to show, in this order. |
+| `default_section` | `auto` | Tab opened first; `auto` is the first tab with items. |
+| `mode` | `full` | `full`, or `compact` for one-line rows (details still open on tap). |
+| `max_items` | `25` | Rows per tab before **Show more**. |
+| `radius_km` | `0` (off) | Extra card-side radius filter (also the circle on the map). The radius of the integration still applies. |
+| `near_km` | the sensor's flag | Override what counts as *Close to home*. |
+| `planned_filter` | `upcoming` | What the Planned tab lists: `upcoming`, `active` or `all`. |
+| `ending_soon_hours` | `24` | Active items ending within this many hours get *Ending soon*. |
+| `show_map` | `false` | Open the map from the start. |
+| `show_incidents` | `true` | Include the live incidents. |
+| `sort` | per tab | `distance`, `start_asc`, `start_desc`, `end_asc`, `end_desc`. |
+| `default_date`, `date_mode` | | Date filter as in the 1.0.x card (`active` = running that day, `starting` = starts that day). |
+| `status_entity` | auto | Use another *last update status* sensor. |
+
+The compact layout:
+
+<p align="center"><img src="docs/card-compact-dark.png" alt="Compact mode, dark theme" width="320"></p>
 
 ## 🎨 Markdown card
 
