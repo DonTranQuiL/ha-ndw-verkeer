@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "NDW Verkeer",
+        "description": "Volg wegwerkzaamheden, afsluitingen en evenementen van het NDW die overeenkomen met je zoektermen.",
+        "data": {
+          "instance_name": "Naam van de instantie",
+          "search_terms": "Zoektermen (kommagescheiden, bijv. gemeente, wegnummer)",
+          "scan_interval": "Update-interval (seconden, minimaal 300)"
+        }
+      }
+    },
+    "error": {
+      "required": "Dit veld is verplicht.",
+      "invalid_scan_interval": "Het update-interval moet minimaal 300 seconden zijn.",
+      "invalid_terms": "Vul minimaal één zoekterm in."
+    },
+    "abort": {
+      "already_configured": "Er is al een instantie met deze naam geconfigureerd."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opties NDW Verkeer",
+        "data": {
+          "search_terms": "Zoektermen (kommagescheiden)",
+          "scan_interval": "Update-interval (seconden, minimaal 300)"
+        }
+      }
+    },
+    "error": {
+      "invalid_scan_interval": "Het update-interval moet minimaal 300 seconden zijn."
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "NDW Verkeer verversen",
+      "description": "Downloadt direct de nieuwste DATEX II-feeds van het NDW."
+    },
+    "clear_files": {
+      "name": "Cache en debuglogs wissen",
+      "description": "Verwijdert de lokale JSON-cache en de debuglogbestanden van alle NDW Verkeer-instanties."
+    }
+  }
+}
