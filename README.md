@@ -1,7 +1,7 @@
 <div align="center">
 
 # 🌌 NDW Verkeer Integration for Home Assistant
-**A roadworks, and planned events integration for Dutch municipalities in Home Assistant.**
+**Road works, closures, events and live incidents around your home, from the Dutch NDW open data feeds.**
 </div>
 
 <p align="center">
@@ -44,7 +44,7 @@
     <img src="https://img.shields.io/badge/HACS-CUSTOM-ff6e27?style=for-the-badge" alt="HACS">
   </a>
   <a href="https://www.home-assistant.io/">
-    <img src="https://img.shields.io/badge/Home%20Assistant-2024.5%2B-007ec6?style=for-the-badge" alt="Home Assistant">
+    <img src="https://img.shields.io/badge/Home%20Assistant-2025.1%2B-007ec6?style=for-the-badge" alt="Home Assistant">
   </a>
 
   <!-- Social / Support -->
@@ -73,169 +73,170 @@
 
 </div>
 
-This custom component for Home Assistant allows you to monitor live traffic incidents, roadworks, and planned events for any specific road or municipality in the Netherlands. It streams data directly from the official [NDW (Nationaal Dataportaal Wegverkeer)](https://opendata.ndw.nu/) Datex II XML feeds, keeping you informed about what is happening on your daily commute or in your neighborhood.
-
-> **Disclaimer:** This integration relies on massive, public XML feeds from the Dutch government. To process these efficiently without crashing Home Assistant, it uses advanced *in-memory stream parsing*. To avoid spamming the NDW servers, the minimum scan interval is 300 seconds (5 minutes), but the default and recommended value is 18000 seconds (5 hours); a very high interval is best so you can trigger it from the actions tab in dev options and recommended for general planning.
+This custom integration shows road works, closures, planned events and live incidents (accidents, broken-down vehicles, jams) **around your home** in Home Assistant. It reads the official open [NDW (Nationaal Dataportaal Wegverkeer)](https://opendata.ndw.nu/) DATEX II feeds directly; no account or API key is needed.
 
 This integration was created with significant collaboration, testing, and debugging from **TranQuiL (@Malosaaa)**.
 
+<p align="center"><img src="docs/card.png" alt="NDW Verkeer card with real NDW data around Utrecht" width="420"></p>
 
-## Lovelace card
+<sub>The card above, rendered with real NDW data of 9 December 2026 for a 10 km radius around Utrecht centre.</sub>
 
-The card ships with the integration and **loads automatically**: you don't need to copy any
-file or add a dashboard resource. After installing or updating, restart Home Assistant and do a
-hard refresh of your browser. If you added `/local/ndw_verkeer-card.js` as a resource by hand
-in an older version, remove that resource (and the file in `/config/www/`).
+## 🚀 Features
 
-Card type `custom:ndw_verkeer-card`. Config (use the master NDW Verkeer entity, not a diagnostic):
-
-```yaml
-type: custom:ndw_verkeer-card
-entity: sensor.ndw_verkeer_<your_instance>
-title: NDW Verkeer
-# Optional:
-# sort: start_asc          # start_asc | start_desc | end_asc | end_desc
-# default_date: "2026-09-20"  # YYYY-MM-DD pre-select; leave empty for all dates
-# date_mode: active        # active = start<=day<=end; starting = starts that day
-```
-
-The card shows **location** as the title line (street/road when NDW provides it), then dates, then description. Use the date picker to filter items active on a day (or starting that day), type chips, and the sort control. Date-filter logic lives in the card JS (`_matchesDate`).
-
-Prefer recorder exclude on that master sensor: attributes `items` / `history` can be large.
-
-### Beta 1.0.5-beta.5 notes
-* Keeps **full situation record ids** (no more collapsing MAN/DET/EVE/RSC siblings into one card).
-* Search matches a **raw-ish human haystack** (values + location tags + type + municipality) before heavy cleaning; URL/UUID tags skipped so `A76` does not false-hit attachment GUIDs.
-* Location only accepts **short street/road titles**; diversion narratives and soft phrases like "Weg dicht…" stay in the description. `Bouw/Takel` still never becomes a location.
-* Descriptions keep useful public comments; short soft labels (`Beperking N`, `Omleiding N`) alone stay out; category-only junk is dropped without wiping the only narrative.
-* Lovelace card: thin titles still show the full description body; list UI soft-cap of **80** rows documented (sensor `items` remains complete).
-
-### Stable 1.0.5
-* Promotes the tested beta.5 line (full situation ids, DATEX location/description split, Lovelace card with filters).
-* Includes maintainer polish on the coordinator and card after soak testing.
-
-### Beta 1.0.5-beta.4 notes
-* Drops work-category junk from `location` (e.g. `Bouw/Takel, ,`).
-* Card title falls back to description when no street is available.
-
-### Beta 1.0.5-beta.3 notes
-* Extracts `location` / `municipality` from DATEX tags (`roadOrJunctionNumber`, road-like `value` texts, etc.) instead of leaving only "Gemeente X".
-* Softer description filters (still skips `.pdf` / verkeersbesluit / contact lines).
-* Smarter dedupe: distinct streets with the same municipality/dates are kept; gemeente-only clones in the same minute window collapse.
-* Lovelace card: location title, friendlier type labels/icons, sort + date filter.
-
-***
-## 🚀 Key Features
-
-* ✅ **Zero-Memory Stream Parsing**: Downloads and decompresses the massive `.gz` XML files on-the-fly in chunks. It reads and clears data iteratively, keeping RAM usage near zero!
-* ✅ **Multi-Keyword Filtering**: Enter a comma-separated list of your favorite cities or highways (e.g., `Heerlen, A76, N281`). The integration strictly filters the national feed for your areas of interest.
-* ✅ **Smart Deduplication & Time Filter**: The NDW feed is notorious for duplicate entries and expired events. This integration automatically merges duplicates and throws out past events, turning your sensor into a perfect, forward-looking traffic agenda.
-* ✅ **Local Persistence**: Includes a built-in JSON cache system. Your alerts are saved to disk and load **instantly** when Home Assistant reboots—no blank dashboard cards on startup.
-* ✅ **Master Sensor Approach**: A single master sensor displays the most recent or upcoming incident, while the rest are neatly stored in a `history` attribute.
-* ✅ **Diagnostic Tracking**: Includes dedicated diagnostic sensors for "Last Update Status", "Last Update Time", and "Consecutive Errors".
-* ✅ **Built-in Debugging**: Automatically generates a local `.txt` debug file in the integration folder so you can see exactly which raw data was matched and filtered.
-* ✅ **Service Calls**: Includes services to manually trigger a refresh or cleanly delete all local cache and debug files.
+* ✅ **Radius around your home**: shows everything within a radius (default 10 km) of your home zone or a point you pick. The distance is measured to the works themselves, points *and* road segments, using the GPS geometry NDW publishes for almost every situation. Detour routes are ignored, so works 30 km away do not show up because their detour passes your street.
+* ✅ **Nearby flag**: situations within the "nearby" distance (default 1 km) are marked and switch on a *Traffic disruption nearby* binary sensor, handy for automations.
+* ✅ **Live incidents**: optionally adds NDW's live feed (*actueel beeld*) with accidents, broken-down vehicles and jams, checked every 5 minutes.
+* ✅ **Search terms (optional)**: road numbers, streets or places, comma separated (e.g. `A76, Heerlen`). With a radius both have to match; with radius 0 the terms search the whole country, like version 1.0.
+* ✅ **Readable locations**: the street and place (e.g. `Peschbeemdenstraat Kerkrade`, `A76 Simpelveld (afrit)`) instead of only *Gemeente X*. When NDW gives no coordinates, the bundled VILD location table (NDW's road location codes) is used.
+* ✅ **Light on NDW and on your Home Assistant**: unchanged feeds are not downloaded again (HTTP ETag / 304), the XML is streamed and parsed in a worker thread, and only situations near you are processed fully. The national planning feed (14 MB compressed, about 11,000 situations) takes about 3 seconds and 25-30 MB of memory on a desktop CPU; expect a few times longer on a Raspberry Pi.
+* ✅ **Local times**: start and end are shown in your Home Assistant time zone.
+* ✅ **Honest status**: when NDW cannot be reached the sensors become *unavailable* instead of showing stale data, and the diagnostic sensors show what failed.
+* ✅ **Dutch and English** for the setup screens, entities and the card.
 
 ## 🛠 Installation
 
-### Method 1: Marketplace (Home Assistant 2026.11 and newer, recommended)
+### HACS (recommended)
 
-[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=DonTranQuiL&repository=ha-ndw-verkeer&category=integration)
-
-1. In Home Assistant, go to **Settings > Marketplace** and search for **NDW Verkeer** (or use the button above).
-2. Open it and select **Install**. The setup starts right away, no restart needed.
-
-### Method 2: HACS (Home Assistant before 2026.11)
-**NDW Verkeer** is in the **HACS default list**, so you can install it straight from the HACS store:
-
-1. Open **HACS** in your sidebar and search for **NDW Verkeer**.
+1. Open **HACS** and search for **NDW Verkeer**.
 2. Open it and click **Download**.
 3. **Restart Home Assistant.**
 
-<details>
-<summary>Fallback: add as a custom repository</summary>
+On Home Assistant 2026.11 and newer you can also search for **NDW Verkeer** in **Settings > Marketplace** and select **Install**:
 
-If NDW Verkeer does not show up in the HACS search (yet), click the three dots (⋮) in the top right of HACS → **Custom repositories**, paste `https://github.com/DonTranQuiL/ha-ndw-verkeer` with category **Integration**, click **Add**, then continue with step 2.
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=DonTranQuiL&repository=ha-ndw-verkeer&category=integration)
+
+<details>
+<summary>Not found in the search? Add it as a custom repository</summary>
+
+1. In HACS, click the three dots (⋮) in the top right → **Custom repositories**.
+2. Paste `https://github.com/DonTranQuiL/ha-ndw-verkeer`, choose category **Integration** and click **Add**.
+3. Continue with step 2 above.
 
 </details>
 
-### Method 3: Manual
-1. Download the `ndw_verkeer` folder from this repo.
+### Manual
+
+1. Download the `custom_components/ndw_verkeer` folder from this repository.
 2. Copy it into your Home Assistant `custom_components/` directory.
 3. **Restart Home Assistant.**
 
 ## ⚙️ Configuration
 
-1. Go to **Settings** -> **Devices & Services**.
-2. Click **+ Add Integration** and search for **NDW Verkeer**.
-3. **Instance Name**: Choose a friendly name for your device (e.g., `Zuid-Limburg`).
-4. **Search Terms**: Enter the roads and municipalities you want to track, separated by commas (e.g., `Gemeente, wegnummer`). *(You can change these later by clicking "Configure" on the integration page!)*
-5. **Scan Interval**: Set how often to check for updates (18000 seconds / 5 hours is the default).
+Go to **Settings > Devices & services > Add integration** and search for **NDW Verkeer**. Everything except the name can be changed later with **Configure**.
 
-## 📊 Sensors & Attributes
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| Instance name | | Used in the device and entity names, e.g. `Kerkrade` gives `sensor.ndw_verkeer_kerkrade`. |
+| Radius (km) | 10 | Keep situations within this distance. `0` = no radius (search terms only, nationwide). |
+| "Nearby" distance (km) | 1 | Situations this close are flagged `near` and switch on the nearby sensor. |
+| Search terms | empty | Optional, comma separated. Combined with the radius (both must match). |
+| Use the home location | on | Measures from your home zone. Turn off to pick another point on the map. |
+| Custom location | home | Only used when *Use the home location* is off. |
+| Live incidents | on | Adds the live incidents feed (checked every 5 minutes). |
+| Update interval (s) | 3600 | How often the large planning feed is checked. Minimum 900: NDW renews it every 15 minutes. Road closures and live incidents are checked every 5 minutes. |
 
-### Master Sensor
-`sensor.ndw_verkeer_<instance_name>`
+You need either a radius or at least one search term.
+
+### Upgrading from 1.0.x
+
+Your existing entries are migrated automatically and keep working as before: they get radius `0` (nationwide search on your terms), and a 5-hour interval becomes the new 1-hour default. Open **Configure** and set a radius to switch to the new location mode. The old cache and debug files in your config folder are removed.
+
+## 📊 Entities
+
+All entities belong to one device, *NDW Verkeer (&lt;instance&gt;)*.
+
+| Entity | State |
+| :--- | :--- |
+| `sensor.ndw_verkeer_<instance>` | Type of the first situation (or `Geen meldingen`). Attributes below. |
+| `sensor.ndw_verkeer_<instance>_active_situations` | Number of situations that are active right now. |
+| `sensor.ndw_verkeer_<instance>_live_incidents` | Number of live incidents in the radius (only with *Live incidents* on). Attributes `items`, `nearest_location`, `nearest_distance_km`. |
+| `binary_sensor.ndw_verkeer_<instance>_traffic_disruption_nearby` | On when an active situation or incident is within the nearby distance (only when a location is set). |
+| Diagnostic: last update status / time, consecutive errors | `ok`, `partial` (one feed failed) or `error`, with the result per feed. |
+
+### Main sensor attributes
 
 | Attribute | Content |
 | :--- | :--- |
-| `start` | The exact start date and time of the incident/roadwork (DD-MM-YYYY HH:MM). |
-| `end` | The exact end date and time of the incident/roadwork (DD-MM-YYYY HH:MM). |
-| `description` | Narrative summary (impact / works text). Not invented street names. |
-| `location` | Street/road/junction when NDW provides it (`roadOrJunctionNumber` or road-like values). |
-| `municipality` | `Gemeente …` / `Provincie …` when present in the feed. |
-| `id` | The unique project identifier from the NDW feed. |
-| `items` | Full list of matches (preferred for the Lovelace card). |
-| `history` | Legacy: remaining matches after the latest (`items[1:]`). |
-| `count` | Number of matches. |
+| `items` | All situations, sorted by start. Used by the card. |
+| `incidents` | Live incidents, nearest first. |
+| `count`, `active_count`, `near_count`, `radius_km` | Totals. |
+| `history` | Kept for 1.0 dashboards: `items` without the first one. |
+| `id`, `type`, `start`, `end`, `description`, `location`, `municipality` | The first situation, as in 1.0. |
 
-## 🛠 Services
+Each item has:
 
-| Service | Description |
+| Field | Content |
 | :--- | :--- |
-| `ndw_verkeer.refresh` | Forces an immediate stream and parse of the latest NDW XML feeds. |
-| `ndw_verkeer.clear_files` | Deletes the local `.json` cache file and the `.txt` debug logs for all configured instances. |
+| `location` | Street and place or road and exit, e.g. `Middelburgstraat Heerlen`, `A76 Simpelveld (afrit)`. |
+| `road`, `municipality`, `authority` | Road number, `Gemeente …` and the source. |
+| `type`, `types`, `category` | DATEX type(s) and a simple category: `works`, `closure`, `detour`, `event`, `speed`, `accident`, `obstruction`, `congestion`, `other`. |
+| `description`, `impact` | Text from NDW, in Dutch. |
+| `start`, `end` | Local time as `DD-MM-YYYY HH:MM` (`Onbekend` when open-ended). |
+| `start_iso`, `end_iso` | The same as ISO 8601 with time zone, for templates and automations. |
+| `active`, `next_start`, `next_end` | Active right now, and the next period for works that only run at night or on some days. |
+| `distance_km`, `near` | Distance from your location to the works, and whether it is within the nearby distance. |
+| `latitude`, `longitude`, `located_by` | A point of the works and how it was located: `gps`, `vild` (location code) or `text`. |
 
+The `items`, `history` and `incidents` attributes are not stored in the recorder database.
 
-## 🎨 Recommended Dashboard (Markdown)
+## 🛠 Actions
 
-To get a beautifully formatted, chronological agenda of all traffic events—complete with dynamic icons based on the type of hindrance—use the standard **Markdown Card** built right into Home Assistant. 
+| Action | Description |
+| :--- | :--- |
+| `ndw_verkeer.refresh` | Checks the NDW feeds now. Optional: `config_entry_id` for one entry. |
+| `ndw_verkeer.clear_files` | Clears the stored feed state, so the next update downloads everything again. Optional: `config_entry_id`. |
 
-*Note: Replace `JEGEMEENTE` in the entity ID below with your actual instance name.*
+## 🐞 Troubleshooting
+
+Go to **Settings > Devices & services > NDW Verkeer**, open the three dots (⋮) of your entry and choose **Download diagnostics**. The file shows per feed the last HTTP status, errors, how many situations were read and a sample of what matched (your location is left out). Attach it when you open an issue. There is no debug file in the integration folder any more.
+
+## 🎨 Lovelace card
+
+The card ships with the integration and **loads automatically**: you don't need to copy any file or add a dashboard resource. After installing or updating, restart Home Assistant and refresh your browser. If you added `/local/ndw_verkeer-card.js` as a resource by hand in an older version, remove that resource (and the file in `/config/www/`).
 
 ```yaml
-type: grid
-cards:
-  - type: heading
-    heading: New section
-  - type: markdown
-    content: |2-
-        {% set entity = 'sensor.ndw_verkeer_JEGEMEENTE' %}
-        
-        ## 🚦 Actuele Verkeershinder & Planning
-        
-        {% if states(entity) not in ['unknown', 'unavailable', 'Geen meldingen'] %}
-        {% set type = states(entity) %}
-        {% set icon = '🚧' if type in ['MaintenanceWorks', 'ConstructionWorks'] else '🔄' if type == 'ReroutingManagement' else '⛔' if type == 'RoadOrCarriagewayOrLaneManagement' else '🚴' if type == 'PublicEvent' else '⚠️' %}
-        {{ icon }} **{{ state_attr(entity, 'location') or state_attr(entity, 'municipality') or 'Locatie' }}** — {{ state_attr(entity, 'start') }} t/m {{ state_attr(entity, 'end') }}
-        *{{ state_attr(entity, 'description') | truncate(200, true, '...') }}*
-        
-        ---
-        
-        {% if state_attr(entity, 'items') %}
-        {% for item in state_attr(entity, 'items')[1:] %}
-        {% set h_icon = '🚧' if item.type in ['MaintenanceWorks', 'ConstructionWorks'] else '🔄' if item.type == 'ReroutingManagement' else '⛔' if item.type == 'RoadOrCarriagewayOrLaneManagement' else '🚴' if item.type == 'PublicEvent' else '⚠️' %}
-        {{ h_icon }} **{{ item.location or item.municipality or 'Locatie' }}** — {{ item.start }} t/m {{ item.end }}
-        *{{ item.description | truncate(200, true, '...') }}*
-        
-        ---
-        {% endfor %}
-        {% endif %}
-        {% else %}
-        🎉 Geen geplande werkzaamheden of actuele hinder gevonden in deze regio!
-        {% endif %}
-
+type: custom:ndw_verkeer-card
+entity: sensor.ndw_verkeer_<your_instance>
+# Optional:
+# title: Werk in de wijk
+# sort: distance            # distance | start_asc | start_desc | end_asc | end_desc
+# default_date: "2026-09-20"  # YYYY-MM-DD; leave out for all dates
+# date_mode: active         # active = running that day; starting = starts that day
+# show_incidents: true      # live incidents block
+# max_items: 80
 ```
-[hacs]: https://hacs.xyz
-[hacs_badge]: https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge
-[maintenance_badge]: https://img.shields.io/badge/Maintained%3F-yes-green.svg?style=for-the-badge
+
+The card shows live incidents at the top, then the situations with category, *Nu* (active now), the distance (red when nearby), the times, the impact and the description. Click a row for the full text. It follows the Home Assistant language (Dutch or English).
+
+## 🎨 Markdown card
+
+If you prefer a plain Markdown card:
+
+```yaml
+type: markdown
+content: |
+  {% set entity = 'sensor.ndw_verkeer_JOUWPLAATS' -%}
+  {% set icons = {'works': '🚧', 'closure': '⛔', 'detour': '🔄', 'event': '🎉',
+     'accident': '💥', 'obstruction': '🚗', 'congestion': '🐌'} -%}
+  ## 🚦 Verkeershinder in de buurt
+  {% for item in state_attr(entity, 'incidents') or [] %}
+  🚨 **{{ item.location }}** ({{ item.distance_km }} km) {{ item.impact }}
+  {% endfor %}
+  {% for item in state_attr(entity, 'items') or [] -%}
+  {{ icons.get(item.category, '⚠️') }} **{{ item.location or item.municipality }}**
+  {%- if item.distance_km is not none %} · {{ item.distance_km }} km{% endif %}
+  {%- if item.active %} · **nu**{% endif %}
+  {{ item.start }} t/m {{ item.end }}{% if item.impact %} · *{{ item.impact }}*{% endif %}
+
+  ---
+  {% else -%}
+  🎉 Geen werkzaamheden of hinder in de buurt.
+  {% endfor %}
+```
+
+Replace `JOUWPLAATS` with your instance name.
+
+## ℹ️ Data
+
+* NDW open data: planning feed (*wegwerkzaamheden en evenementen*), temporary traffic measures (*afsluitingen*) and *actueel beeld*, published under the NDW open data terms.
+* The bundled VILD location table (`data/vild_points.json.gz`, version 6.14.A) is built from NDW's VILD release with `scripts/build_vild.py`.
