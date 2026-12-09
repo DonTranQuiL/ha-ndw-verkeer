@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import gzip
+from datetime import timedelta
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.ndw_verkeer.const import FEED_LIVE, FEED_PLANNED
+from custom_components.ndw_verkeer.const import FEED_CLOSURES, FEED_LIVE, FEED_PLANNED
 from custom_components.ndw_verkeer.coordinator import NDWVerkeerCoordinator
 
-from .conftest import make_entry, mock_feeds
+from .conftest import fixture_bytes, make_entry, mock_feeds
 
 
 async def _setup(hass: HomeAssistant, entry) -> None:
@@ -193,32 +194,81 @@ async def test_restart_revalidates_cache_instead_of_serving_it(
     assert [i["id"] for i in entry.runtime_data.data.items] == ids
 
 
-async def test_cached_open_ended_item_expires_after_90_days(
-    hass: HomeAssistant, aioclient_mock, home, frozen_now
+def _without_situation(feed: bytes, situation_id: bytes) -> bytes:
+    """The same real feed with one <situation> removed (gzip in/out)."""
+    raw = gzip.decompress(feed)
+    start = raw.index(b'<sit:situation id="' + situation_id)
+    end = raw.index(b"</sit:situation>", start) + len(b"</sit:situation>")
+    return gzip.compress(raw[:start] + raw[end:])
+
+
+def _mock_openended(aioclient_mock, planned: bytes | None, status: int = 200) -> None:
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        FEED_PLANNED,
+        status=status,
+        content=(planned or b"") if status == 200 else b"",
+        headers={"ETag": f'"planned-{hash(planned) if planned else "same"}"'},
+    )
+    for url, name in (
+        (FEED_CLOSURES, "closures_sample.xml.gz"),
+        (FEED_LIVE, "live_sample.xml.gz"),
+    ):
+        aioclient_mock.get(
+            url, status=200, content=fixture_bytes(name), headers={"ETag": f'"{name}"'}
+        )
+
+
+OPEN_ID = "RWS01_M921673_MAIN"  # open-ended, started 2024-06-28
+
+
+async def test_open_ended_item_lifecycle_across_downloads_304_and_restart(
+    hass: HomeAssistant, aioclient_mock, freezer
 ) -> None:
-    """304 reuse must not keep a forgotten open-ended situation forever."""
-    from custom_components.ndw_verkeer.coordinator import item_expired
+    """Kept while in the feed (also on 304 and after restart); gone when NDW drops it."""
+    await hass.config.async_update(
+        latitude=52.018, longitude=5.125, time_zone="Europe/Amsterdam"
+    )
+    freezer.move_to("2026-12-09T20:30:00+00:00")
+    feed = fixture_bytes("openended_sample.xml.gz")
 
-    now = datetime(2026, 12, 9, 20, 30, tzinfo=UTC)
-    assert not item_expired({"start": "2026-11-01T00:00:00+00:00", "end": None}, now)
-    assert item_expired({"start": "2026-06-01T00:00:00+00:00", "end": None}, now)
-    assert item_expired({"start": None, "end": "2026-12-01T00:00:00+00:00"}, now)
-    assert not item_expired({"start": None, "end": None}, now)
-
-    mock_feeds(aioclient_mock)
+    _mock_openended(aioclient_mock, feed)
     entry = make_entry()
     await _setup(hass, entry)
     coordinator = entry.runtime_data
-    planned = coordinator.feeds["planned"]
-    planned.items["OLD_OPEN"] = {
-        "id": "OLD_OPEN",
-        "start": "2026-01-01T00:00:00+00:00",
-        "end": None,
-    }
-    aioclient_mock.clear_requests()
-    mock_feeds(aioclient_mock, status=304, live_status=304)
+    assert OPEN_ID in [i["id"] for i in coordinator.data.items]
+
+    # Unchanged feed (304): still present in the last parsed version.
+    _mock_openended(aioclient_mock, None, status=304)
     await coordinator.async_force_refresh()
-    assert "OLD_OPEN" not in [i["id"] for i in coordinator.data.items]
+    assert OPEN_ID in [i["id"] for i in coordinator.data.items]
+
+    # Restart: cache restored, revalidated with 304 -> still there.
+    freezer.tick(timedelta(seconds=30))
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    _mock_openended(aioclient_mock, None, status=304)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    assert OPEN_ID in [i["id"] for i in coordinator.data.items]
+
+    # NDW removed it from the feed (new download) -> it disappears.
+    _mock_openended(aioclient_mock, _without_situation(feed, b"RWS01_SM921673_D2"))
+    await coordinator.async_force_refresh()
+    assert OPEN_ID not in [i["id"] for i in coordinator.data.items]
+    assert coordinator.feeds["planned"].situations_seen == 3  # the other 3 remain
+
+    # And it stays gone after a restart with 304 on the new version.
+    freezer.tick(timedelta(seconds=30))
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    _mock_openended(aioclient_mock, None, status=304)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert OPEN_ID not in [i["id"] for i in entry.runtime_data.data.items]
 
 
 async def test_huge_stored_interval_is_normalised(

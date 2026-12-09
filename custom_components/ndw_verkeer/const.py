@@ -56,13 +56,6 @@ PLATFORMS: Final = ["binary_sensor", "sensor"]
 STORAGE_VERSION: Final = 1
 VILD_FILE: Final = "data/vild_points.json.gz"
 
-# Situations where no record has an end time are kept this long after their
-# start (or after their last version if they have no start). In the planning
-# feed of 9 Dec 2026, 33 of 11,251 situations had no end at all; 4 of them
-# started more than a year earlier. 90 days drops those leftovers but keeps
-# open-ended works of a normal length.
-OPEN_ENDED_MAX_AGE_DAYS: Final = 90
-
 # Placeholder search terms from the 1.0.x example default
 # "Gemeente, wegnummer". They are not places, so the migration drops them.
 LEGACY_PLACEHOLDER_TERMS: Final = frozenset({"gemeente", "wegnummer"})

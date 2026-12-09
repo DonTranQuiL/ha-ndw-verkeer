@@ -261,14 +261,20 @@ def test_latest_known_end_is_used_when_some_records_have_no_end():
 
 
 @pytest.mark.parametrize("sid", ["RWS01_M752424_MAIN", "RWS01_M921673_MAIN"])
-def test_fully_open_ended_situation_older_than_90_days_is_dropped(sid):
-    assert sid not in _openended(sid, NOW)
+def test_open_ended_situation_is_kept_while_in_the_feed(sid):
+    """No age limit: kept while NDW keeps it in the feed, however old its start.
+
+    RWS01_SM752424_D2 started 2022-01-10; RWS01_SM921673_D2 started 2024-06-28
+    and was last updated 2026-11-20.
+    """
+    for now in (NOW, datetime(2030, 1, 1, tzinfo=UTC)):
+        item = _openended(sid, now)[sid]
+        assert item["end"] is None
 
 
-def test_fully_open_ended_situation_within_90_days_is_kept():
-    start = datetime(2022, 1, 10, 11, 0, tzinfo=UTC)  # RWS01_SM752424_D2
-    soon = start + timedelta(days=89)
-    item = _openended("RWS01_M752424_MAIN", soon)["RWS01_M752424_MAIN"]
-    assert item["end"] is None
-    late = start + timedelta(days=91)
-    assert "RWS01_M752424_MAIN" not in _openended("RWS01_M752424_MAIN", late)
+def test_end_passed_rule():
+    from custom_components.ndw_verkeer.datex import end_passed
+
+    assert not end_passed(None, NOW)
+    assert not end_passed(NOW + timedelta(minutes=1), NOW)
+    assert end_passed(NOW - timedelta(minutes=1), NOW)

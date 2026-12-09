@@ -46,18 +46,23 @@ from .const import (
     FEEDS,
     FETCH_TIMEOUT,
     LIVE_SCAN_INTERVAL,
-    OPEN_ENDED_MAX_AGE_DAYS,
     STORAGE_VERSION,
     VILD_FILE,
     normalize_scan_interval,
 )
-from .datex import FilterContext, StreamParser, merge_into, parse_dt
+from .datex import (
+    FilterContext,
+    StreamParser,
+    end_passed,
+    merge_into,
+    parse_dt,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 CHUNK_SIZE = 256 * 1024
 # Bump when the parser output changes, so cached items are thrown away.
-PARSER_VERSION = 3  # 3: radius/terms logic, open-ended max age
+PARSER_VERSION = 4  # 4: open-ended situations kept while in the feed
 _VILD_KEY = f"{DOMAIN}_vild"
 
 
@@ -151,21 +156,6 @@ def publish_item(item: dict[str, Any], now: datetime) -> dict[str, Any]:
         active = (start is None or start <= now) and (end is None or now <= end)
     out["active"] = active
     return out
-
-
-def item_expired(item: dict[str, Any], now: datetime) -> bool:
-    """True when a cached item has ended, or is an old open-ended leftover.
-
-    The parser applies the same rules while reading a feed; this repeats them
-    for items that come back unchanged (304) or from the stored cache.
-    """
-    end = parse_dt(item.get("end"))
-    if end is not None:
-        return end < now
-    reference = parse_dt(item.get("start"))
-    return reference is not None and now - reference > timedelta(
-        days=OPEN_ENDED_MAX_AGE_DAYS
-    )
 
 
 class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
@@ -379,7 +369,7 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         for key, state in self.feeds.items():
             bucket = incidents if key == "live" else merged
             for item in (state.items or {}).values():
-                if item_expired(item, now):
+                if end_passed(parse_dt(item.get("end")), now):
                     continue
                 merge_into(bucket, copy.deepcopy(item))
         items = sorted(merged.values(), key=lambda i: (i.get("start") or "", i["id"]))

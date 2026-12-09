@@ -17,11 +17,9 @@ import math
 import re
 import zlib
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from xml.etree.ElementTree import XMLPullParser
-
-from .const import OPEN_ENDED_MAX_AGE_DAYS
 
 NS_SIT = "http://datex2.eu/schema/3/situation"
 NS_COM = "http://datex2.eu/schema/3/common"
@@ -42,7 +40,6 @@ T_END = f"{{{NS_COM}}}overallEndTime"
 T_PERIOD = f"{{{NS_COM}}}validPeriod"
 T_PERIOD_START = f"{{{NS_COM}}}startOfPeriod"
 T_PERIOD_END = f"{{{NS_COM}}}endOfPeriod"
-T_SIT_VERSION = f"{{{NS_SIT}}}situationVersionTime"
 END_TAGS = frozenset({T_END, T_PERIOD_END})
 
 R_EARTH_KM = 6371.0088
@@ -401,6 +398,19 @@ def _outside_box(
     return True
 
 
+def end_passed(end: datetime | None, now: datetime) -> bool:
+    """The one expiry rule, shared by the parser and the coordinator.
+
+    A situation is kept while it is in the latest NDW feed and its end (the
+    latest end across all its records) has not passed. Open-ended situations
+    (no record has an end) have ``end=None`` and are kept for as long as they
+    stay in the feed; there is no age limit. Items reused after a 304 or from
+    the saved cache come from the last successfully parsed version of their
+    feed, so they count as "in the feed" until a new download replaces it.
+    """
+    return end is not None and end < now
+
+
 def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     """Turn one <situation> element into an item dict, or None to drop it.
 
@@ -410,7 +420,6 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     records = [rec for rec in sit if rec.tag == T_RECORD]
     types: list[str] = []
     end_text = ""
-    version_text = sit.findtext(T_SIT_VERSION) or ""
     polylines: list[list[tuple[float, float]]] = []
     codes: list[str] = []
     for rec in records:
@@ -435,7 +444,7 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     if ctx.incidents_only and not INCIDENT_TYPES.intersection(unique_types):
         return None
     end = parse_dt(end_text) if end_text else None
-    if end is not None and end < ctx.now:
+    if end_passed(end, ctx.now):
         return None
 
     vild_entries = [ctx.vild[c] for c in codes if c in ctx.vild]
@@ -589,16 +598,6 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     description = (
         " - ".join(parts) or impact or municipality or "Geen details beschikbaar"
     )
-
-    if end is None:
-        # No record has an end. Keep it for OPEN_ENDED_MAX_AGE_DAYS after it
-        # started (or after its last version if it has no start), then treat
-        # it as forgotten by the source and drop it.
-        reference = start or parse_dt(version_text)
-        if reference is not None and ctx.now - reference > timedelta(
-            days=OPEN_ENDED_MAX_AGE_DAYS
-        ):
-            return None
 
     type_hinder = (
         max(unique_types, key=lambda t: TYPE_PRIORITY.get(t, 0))
