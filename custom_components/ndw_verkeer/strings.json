@@ -3,18 +3,35 @@
     "step": {
       "user": {
         "title": "NDW Verkeer",
-        "description": "Track NDW road works, closures and events that match your search terms.",
+        "description": "Track NDW road works, closures, events and live incidents around a location and/or matching your search terms.",
         "data": {
           "instance_name": "Instance name",
-          "search_terms": "Search terms (comma separated, e.g. municipality, road number)",
-          "scan_interval": "Update interval (seconds, minimum 300)"
+          "radius_km": "Radius (km, 0 = no radius)",
+          "near_km": "\"Nearby\" distance (km)",
+          "search_terms": "Search terms (optional, comma separated, e.g. municipality, road number)",
+          "use_home_location": "Use the home location",
+          "location": "Custom location",
+          "include_incidents": "Live incidents (accidents, broken-down vehicles, jams)",
+          "scan_interval": "Planning feed update interval (seconds, minimum 900)"
+        },
+        "data_description": {
+          "instance_name": "Used in the device and entity names.",
+          "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
+          "near_km": "Situations within this distance are flagged as nearby and switch on the \"Traffic disruption nearby\" sensor.",
+          "search_terms": "Only keep situations whose text matches one of these terms. Combined with the radius; with radius 0 they search the whole country.",
+          "use_home_location": "Turn off to use the custom location below instead of your home zone.",
+          "location": "Only used when \"Use the home location\" is off.",
+          "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
+          "scan_interval": "NDW renews the national planning feed every 15 minutes, so a shorter interval is not useful. Unchanged feeds cost almost nothing (HTTP 304)."
         }
       }
     },
     "error": {
       "required": "This field is required.",
-      "invalid_scan_interval": "The update interval must be at least 300 seconds.",
-      "invalid_terms": "Enter at least one search term."
+      "invalid_scan_interval": "The update interval must be between 900 and 86400 seconds.",
+      "radius_or_terms": "Set a radius, search terms, or both.",
+      "no_home_location": "Home Assistant has no home location. Set it under Settings > System > General, or use a custom location.",
+      "no_location": "Choose a custom location."
     },
     "abort": {
       "already_configured": "An instance with this name is already configured."
@@ -25,23 +42,90 @@
       "init": {
         "title": "NDW Verkeer options",
         "data": {
-          "search_terms": "Search terms (comma separated)",
-          "scan_interval": "Update interval (seconds, minimum 300)"
+          "radius_km": "Radius (km, 0 = no radius)",
+          "near_km": "\"Nearby\" distance (km)",
+          "search_terms": "Search terms (optional, comma separated, e.g. municipality, road number)",
+          "use_home_location": "Use the home location",
+          "location": "Custom location",
+          "include_incidents": "Live incidents (accidents, broken-down vehicles, jams)",
+          "scan_interval": "Planning feed update interval (seconds, minimum 900)"
+        },
+        "data_description": {
+          "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
+          "near_km": "Situations within this distance are flagged as nearby and switch on the \"Traffic disruption nearby\" sensor.",
+          "search_terms": "Only keep situations whose text matches one of these terms. Combined with the radius; with radius 0 they search the whole country.",
+          "use_home_location": "Turn off to use the custom location below instead of your home zone.",
+          "location": "Only used when \"Use the home location\" is off.",
+          "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
+          "scan_interval": "NDW renews the national planning feed every 15 minutes, so a shorter interval is not useful. Unchanged feeds cost almost nothing (HTTP 304)."
         }
       }
     },
     "error": {
-      "invalid_scan_interval": "The update interval must be at least 300 seconds."
+      "required": "This field is required.",
+      "invalid_scan_interval": "The update interval must be between 900 and 86400 seconds.",
+      "radius_or_terms": "Set a radius, search terms, or both.",
+      "no_home_location": "Home Assistant has no home location. Set it under Settings > System > General, or use a custom location.",
+      "no_location": "Choose a custom location."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "nearby": {
+        "name": "Traffic disruption nearby"
+      }
+    },
+    "sensor": {
+      "active": {
+        "name": "Active situations"
+      },
+      "incidents": {
+        "name": "Live incidents"
+      },
+      "last_update_status": {
+        "name": "Last update status",
+        "state": {
+          "ok": "OK",
+          "partial": "Partial (some feeds failed)",
+          "error": "Error"
+        }
+      },
+      "last_update_time": {
+        "name": "Last update time"
+      },
+      "error_count": {
+        "name": "Consecutive errors"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Could not update the NDW feeds: {error}"
+    },
+    "entry_not_loaded": {
+      "message": "No loaded NDW Verkeer entry with id {entry_id}."
     }
   },
   "services": {
     "refresh": {
       "name": "Refresh NDW Verkeer",
-      "description": "Downloads the latest DATEX II feeds from NDW right away."
+      "description": "Checks all NDW feeds right away; unchanged feeds are not downloaded again.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Instance",
+          "description": "Only refresh this instance. Leave empty for all instances."
+        }
+      }
     },
     "clear_files": {
-      "name": "Clear cache and debug logs",
-      "description": "Removes the local JSON cache and debug log files for all NDW Verkeer instances."
+      "name": "Clear cache",
+      "description": "Removes the stored feed cache (and old 1.0.x cache and debug files), then downloads the feeds again.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Instance",
+          "description": "Only clear this instance. Leave empty for all instances."
+        }
+      }
     }
   }
 }

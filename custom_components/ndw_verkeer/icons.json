@@ -1,0 +1,41 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "nearby": {
+        "default": "mdi:map-marker-alert",
+        "state": {
+          "off": "mdi:map-marker-check"
+        }
+      }
+    },
+    "sensor": {
+      "situations": {
+        "default": "mdi:traffic-cone"
+      },
+      "active": {
+        "default": "mdi:sign-caution"
+      },
+      "incidents": {
+        "default": "mdi:car-emergency"
+      },
+      "last_update_status": {
+        "default": "mdi:cloud-check-outline",
+        "state": {
+          "partial": "mdi:cloud-alert-outline",
+          "error": "mdi:cloud-off-outline"
+        }
+      },
+      "error_count": {
+        "default": "mdi:alert-circle-outline"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "service": "mdi:refresh"
+    },
+    "clear_files": {
+      "service": "mdi:delete-sweep"
+    }
+  }
+}

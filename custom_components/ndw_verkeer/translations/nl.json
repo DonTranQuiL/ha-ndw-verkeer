@@ -3,18 +3,35 @@
     "step": {
       "user": {
         "title": "NDW Verkeer",
-        "description": "Volg wegwerkzaamheden, afsluitingen en evenementen van het NDW die overeenkomen met je zoektermen.",
+        "description": "Volg wegwerkzaamheden, afsluitingen, evenementen en live incidenten van het NDW rond een locatie en/of die overeenkomen met je zoektermen.",
         "data": {
           "instance_name": "Naam van de instantie",
-          "search_terms": "Zoektermen (kommagescheiden, bijv. gemeente, wegnummer)",
-          "scan_interval": "Update-interval (seconden, minimaal 300)"
+          "radius_km": "Straal (km, 0 = geen straal)",
+          "near_km": "Afstand voor \"dichtbij\" (km)",
+          "search_terms": "Zoektermen (optioneel, kommagescheiden, bijv. gemeente, wegnummer)",
+          "use_home_location": "Thuislocatie gebruiken",
+          "location": "Eigen locatie",
+          "include_incidents": "Live incidenten (ongevallen, pechgevallen, files)",
+          "scan_interval": "Update-interval planningsfeed (seconden, minimaal 900)"
+        },
+        "data_description": {
+          "instance_name": "Wordt gebruikt in de namen van het apparaat en de entiteiten.",
+          "radius_km": "Toont wegwerkzaamheden, afsluitingen en evenementen binnen deze afstand van de locatie, gemeten tot het werk zelf (punten en wegvakken).",
+          "near_km": "Meldingen binnen deze afstand worden als dichtbij gemarkeerd en zetten de sensor \"Hinder dichtbij\" aan.",
+          "search_terms": "Alleen meldingen bewaren waarvan de tekst overeenkomt met een van deze termen. Werkt samen met de straal; met straal 0 wordt in heel Nederland gezocht.",
+          "use_home_location": "Zet uit om de eigen locatie hieronder te gebruiken in plaats van je thuiszone.",
+          "location": "Wordt alleen gebruikt als \"Thuislocatie gebruiken\" uit staat.",
+          "include_incidents": "Voegt de live feed van het NDW (actueel beeld) toe, elke 5 minuten gecontroleerd.",
+          "scan_interval": "Het NDW ververst de landelijke planningsfeed elke 15 minuten, dus een korter interval heeft geen zin. Ongewijzigde feeds kosten bijna niets (HTTP 304)."
         }
       }
     },
     "error": {
       "required": "Dit veld is verplicht.",
-      "invalid_scan_interval": "Het update-interval moet minimaal 300 seconden zijn.",
-      "invalid_terms": "Vul minimaal één zoekterm in."
+      "invalid_scan_interval": "Het update-interval moet tussen 900 en 86400 seconden liggen.",
+      "radius_or_terms": "Stel een straal in, zoektermen, of allebei.",
+      "no_home_location": "Home Assistant heeft geen thuislocatie. Stel die in onder Instellingen > Systeem > Algemeen, of gebruik een eigen locatie.",
+      "no_location": "Kies een eigen locatie."
     },
     "abort": {
       "already_configured": "Er is al een instantie met deze naam geconfigureerd."
@@ -25,23 +42,90 @@
       "init": {
         "title": "Opties NDW Verkeer",
         "data": {
-          "search_terms": "Zoektermen (kommagescheiden)",
-          "scan_interval": "Update-interval (seconden, minimaal 300)"
+          "radius_km": "Straal (km, 0 = geen straal)",
+          "near_km": "Afstand voor \"dichtbij\" (km)",
+          "search_terms": "Zoektermen (optioneel, kommagescheiden, bijv. gemeente, wegnummer)",
+          "use_home_location": "Thuislocatie gebruiken",
+          "location": "Eigen locatie",
+          "include_incidents": "Live incidenten (ongevallen, pechgevallen, files)",
+          "scan_interval": "Update-interval planningsfeed (seconden, minimaal 900)"
+        },
+        "data_description": {
+          "radius_km": "Toont wegwerkzaamheden, afsluitingen en evenementen binnen deze afstand van de locatie, gemeten tot het werk zelf (punten en wegvakken).",
+          "near_km": "Meldingen binnen deze afstand worden als dichtbij gemarkeerd en zetten de sensor \"Hinder dichtbij\" aan.",
+          "search_terms": "Alleen meldingen bewaren waarvan de tekst overeenkomt met een van deze termen. Werkt samen met de straal; met straal 0 wordt in heel Nederland gezocht.",
+          "use_home_location": "Zet uit om de eigen locatie hieronder te gebruiken in plaats van je thuiszone.",
+          "location": "Wordt alleen gebruikt als \"Thuislocatie gebruiken\" uit staat.",
+          "include_incidents": "Voegt de live feed van het NDW (actueel beeld) toe, elke 5 minuten gecontroleerd.",
+          "scan_interval": "Het NDW ververst de landelijke planningsfeed elke 15 minuten, dus een korter interval heeft geen zin. Ongewijzigde feeds kosten bijna niets (HTTP 304)."
         }
       }
     },
     "error": {
-      "invalid_scan_interval": "Het update-interval moet minimaal 300 seconden zijn."
+      "required": "Dit veld is verplicht.",
+      "invalid_scan_interval": "Het update-interval moet tussen 900 en 86400 seconden liggen.",
+      "radius_or_terms": "Stel een straal in, zoektermen, of allebei.",
+      "no_home_location": "Home Assistant heeft geen thuislocatie. Stel die in onder Instellingen > Systeem > Algemeen, of gebruik een eigen locatie.",
+      "no_location": "Kies een eigen locatie."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "nearby": {
+        "name": "Hinder dichtbij"
+      }
+    },
+    "sensor": {
+      "active": {
+        "name": "Actieve meldingen"
+      },
+      "incidents": {
+        "name": "Live incidenten"
+      },
+      "last_update_status": {
+        "name": "Status laatste update",
+        "state": {
+          "ok": "OK",
+          "partial": "Gedeeltelijk (sommige feeds mislukt)",
+          "error": "Fout"
+        }
+      },
+      "last_update_time": {
+        "name": "Tijd laatste update"
+      },
+      "error_count": {
+        "name": "Opeenvolgende fouten"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Kon de NDW-feeds niet bijwerken: {error}"
+    },
+    "entry_not_loaded": {
+      "message": "Geen geladen NDW Verkeer-instantie met id {entry_id}."
     }
   },
   "services": {
     "refresh": {
       "name": "NDW Verkeer verversen",
-      "description": "Downloadt direct de nieuwste DATEX II-feeds van het NDW."
+      "description": "Controleert direct alle NDW-feeds; ongewijzigde feeds worden niet opnieuw gedownload.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Instantie",
+          "description": "Alleen deze instantie verversen. Leeg laten voor alle instanties."
+        }
+      }
     },
     "clear_files": {
-      "name": "Cache en debuglogs wissen",
-      "description": "Verwijdert de lokale JSON-cache en de debuglogbestanden van alle NDW Verkeer-instanties."
+      "name": "Cache wissen",
+      "description": "Verwijdert de opgeslagen feed-cache (en oude cache- en debugbestanden van 1.0.x) en downloadt de feeds daarna opnieuw.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Instantie",
+          "description": "Alleen deze instantie wissen. Leeg laten voor alle instanties."
+        }
+      }
     }
   }
 }

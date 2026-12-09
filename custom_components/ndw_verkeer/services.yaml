@@ -1,2 +1,14 @@
 refresh:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: ndw_verkeer
 clear_files:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: ndw_verkeer
