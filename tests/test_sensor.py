@@ -56,6 +56,16 @@ async def test_main_sensor(
     first = attrs["items"][0]
     for key in ("location", "start", "end", "start_iso", "distance_km", "active"):
         assert key in first
+    # What the Lovelace card needs besides the items.
+    assert attrs["status"] == "ok"
+    assert attrs["near_km"] == 1.0
+    assert (attrs["home_latitude"], attrs["home_longitude"]) == (50.866, 6.063)
+    assert attrs["last_success"]
+    assert {f["state"] for f in attrs["feeds"].values()} == {"fresh"}
+    assert all("feed" in i for i in attrs["items"])
+    status = hass.states.get("sensor.ndw_verkeer_kerkrade_last_update_status")
+    assert status.attributes["feeds"]["planned"]["http_status"] == 200
+    assert status.attributes["feed_planned"] == 200
     assert hass.states.get("sensor.ndw_verkeer_kerkrade_active_situations").state == "4"
     assert (
         hass.states.get("sensor.ndw_verkeer_kerkrade_last_update_status").state == "ok"

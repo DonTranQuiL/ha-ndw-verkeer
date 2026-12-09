@@ -493,6 +493,7 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     roads: list[str] = []
     mgmt = ""
     details: list[str] = []
+    detours: list[str] = []
     for rec in records:
         if rec.get("id"):
             record_ids.append(rec.get("id"))
@@ -537,6 +538,10 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
                 creation_refs.append(part.text.strip())
             elif name == "roadOrJunctionNumber" and part.text:
                 _add_road(roads, part.text)
+            elif name == "reroutingItineraryDescription":
+                for text in _texts(part):
+                    if text not in detours and not is_noise(text):
+                        detours.append(text)
             elif name == "roadOrCarriagewayOrLaneManagementType" and part.text:
                 if not mgmt or part.text.strip() == "carriagewayClosures":
                     mgmt = part.text.strip()
@@ -645,6 +650,7 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
         "authority": authority,
         "description": description,
         "impact": impact,
+        "detour": " · ".join(detours[:4]),
         "distance_km": None if distance is None else round(distance, 2),
         "near": distance is not None and distance <= ctx.near_km,
         "located_by": how,
@@ -671,6 +677,7 @@ def merge_into(bucket: dict[str, dict[str, Any]], item: dict[str, Any]) -> None:
         "municipality",
         "authority",
         "impact",
+        "detour",
         "latitude",
         "longitude",
     ):

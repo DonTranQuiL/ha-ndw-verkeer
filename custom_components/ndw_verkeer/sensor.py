@@ -20,7 +20,7 @@ from .entity import NDWEntity
 PARALLEL_UPDATES = 0
 
 # Big lists stay out of the recorder database.
-_BIG_ATTRIBUTES = frozenset({"items", "history", "incidents"})
+_BIG_ATTRIBUTES = frozenset({"items", "history", "incidents", "feeds"})
 
 
 async def async_setup_entry(
@@ -76,7 +76,17 @@ class NDWMainSensor(NDWEntity, SensorEntity):
             # 1.0.x: remaining matches after the first one.
             "history": items[1:],
             "incidents": data.incidents,
+            # For the Lovelace card: where "home" is, what counts as nearby
+            # and how the last check of every feed went.
+            "near_km": self.coordinator.near_km,
+            "status": data.status,
+            "last_success": self.coordinator.last_success.isoformat()
+            if self.coordinator.last_success
+            else None,
+            "feeds": self.coordinator.feed_summary(),
         }
+        if self.coordinator.home is not None:
+            attrs["home_latitude"], attrs["home_longitude"] = self.coordinator.home
         if items:
             latest = items[0]
             for key in ("id", "type", "start", "end", "description", "location"):
@@ -140,6 +150,7 @@ class NDWStatusSensor(_DiagnosticSensor):
     _attr_translation_key = "last_update_status"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = ["ok", "partial", "error"]
+    _unrecorded_attributes = frozenset({"feeds"})
 
     def __init__(self, coordinator: NDWVerkeerCoordinator) -> None:
         super().__init__(coordinator, "diag_last_update_status")
@@ -152,10 +163,12 @@ class NDWStatusSensor(_DiagnosticSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {
+        attrs: dict[str, Any] = {
             f"feed_{key}": state.last_error or state.last_status
             for key, state in self.coordinator.feeds.items()
         }
+        attrs["feeds"] = self.coordinator.feed_summary()
+        return attrs
 
 
 class NDWLastUpdateSensor(_DiagnosticSensor):

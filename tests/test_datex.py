@@ -278,3 +278,11 @@ def test_end_passed_rule():
     assert not end_passed(None, NOW)
     assert not end_passed(NOW + timedelta(minutes=1), NOW)
     assert end_passed(NOW - timedelta(minutes=1), NOW)
+
+
+def test_detour_text_comes_from_rerouting_records(planning):
+    result = parse_bytes(planning, ctx())
+    detour = result["RWS01_M1193761_MAIN"]["detour"]
+    assert "omleidingsroute K" in detour
+    # Situations without a rerouting record have no detour text.
+    assert result["NDW03_649318"]["detour"] == ""

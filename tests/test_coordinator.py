@@ -64,6 +64,10 @@ async def test_not_modified_reuses_items_and_sends_validators(
 
     assert coordinator.last_update_success
     assert [i["id"] for i in coordinator.data.items] == before
+    summary = coordinator.feed_summary()
+    assert {f["state"] for f in summary.values()} == {"unchanged"}
+    assert summary["planned"]["http_status"] == 304
+    assert summary["planned"]["updated"] is not None  # from the first download
     headers = {str(call[1]): call[3] for call in aioclient_mock.mock_calls}
     assert headers[FEED_PLANNED]["If-None-Match"] == '"planning_sample.xml.gz"'
     assert "If-Modified-Since" in headers[FEED_PLANNED]
@@ -124,6 +128,10 @@ async def test_one_feed_failing_is_partial(
     assert coordinator.last_update_success
     assert coordinator.data.status == "partial"
     assert coordinator.feeds["live"].last_error == "HTTP 500"
+    summary = coordinator.feed_summary()
+    assert summary["live"]["state"] == "error"
+    assert summary["live"]["error"] == "HTTP 500"
+    assert summary["planned"]["state"] == "unchanged"
     assert coordinator.data.items  # planned + closures still there
 
 
@@ -282,3 +290,16 @@ async def test_huge_stored_interval_is_normalised(
 
     entry2 = make_entry(scan_interval=60)
     assert NDWVerkeerCoordinator(hass, entry2, {}).__dict__["scan_interval"] == 900
+
+
+async def test_items_carry_their_feed_and_fresh_state(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    mock_feeds(aioclient_mock)
+    entry = make_entry()
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    assert {i["feed"] for i in coordinator.data.items} == {"planned", "closures"}
+    assert {i["feed"] for i in coordinator.data.incidents} <= {"live"}
+    assert {f["state"] for f in coordinator.feed_summary().values()} == {"fresh"}
+    assert all(f["checked"] for f in coordinator.feed_summary().values())

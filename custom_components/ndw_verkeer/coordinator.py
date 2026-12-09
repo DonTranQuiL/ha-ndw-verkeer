@@ -62,7 +62,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CHUNK_SIZE = 256 * 1024
 # Bump when the parser output changes, so cached items are thrown away.
-PARSER_VERSION = 4  # 4: open-ended situations kept while in the feed
+PARSER_VERSION = 5  # 5: detour text; 4: open-ended situations kept while in the feed
 _VILD_KEY = f"{DOMAIN}_vild"
 
 
@@ -81,6 +81,22 @@ class FeedState:
     last_status: int | None = None
     last_error: str | None = None
     situations_seen: int = 0
+    # What the last check of this feed turned out to be: "fresh" (200, parsed),
+    # "unchanged" (304), "error", or None before the first check.
+    result: str | None = None
+    updated_at: datetime | None = None  # last time new data was downloaded
+    checked_at: datetime | None = None  # last time we asked NDW
+
+    def as_summary(self) -> dict[str, Any]:
+        """Small, JSON friendly view used by the entities and the card."""
+        return {
+            "state": self.result or "pending",
+            "http_status": self.last_status,
+            "error": self.last_error,
+            "checked": self.checked_at.isoformat() if self.checked_at else None,
+            "updated": self.updated_at.isoformat() if self.updated_at else None,
+            "situations_seen": self.situations_seen,
+        }
 
     def as_store(self) -> dict[str, Any]:
         return {
@@ -255,6 +271,10 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
             },
         }
 
+    def feed_summary(self) -> dict[str, dict[str, Any]]:
+        """Per feed: fresh / unchanged (304) / error, with times."""
+        return {key: state.as_summary() for key, state in self.feeds.items()}
+
     async def async_clear_cache(self) -> None:
         """Forget cached items and validators (service clear_files)."""
         for state in self.feeds.values():
@@ -288,8 +308,10 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
                 changed |= await self._async_fetch_feed(key, now)
             except FeedError as err:
                 errors[key] = str(err)
+                self.feeds[key].result = "error"
             finally:
                 self.feeds[key].checked = now_ts
+                self.feeds[key].checked_at = now
 
         for key, state in self.feeds.items():
             state.last_error = errors.get(key)
@@ -331,6 +353,7 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
                     state.last_status = response.status
                     if response.status == 304 and state.items is not None:
                         _LOGGER.debug("NDW feed %s: 304 Not Modified", key)
+                        state.result = "unchanged"
                         return False
                     if response.status != 200:
                         raise FeedError(f"HTTP {response.status}")
@@ -354,6 +377,8 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         state.etag = etag
         state.last_modified = last_modified
         state.situations_seen = parser.situations_seen
+        state.result = "fresh"
+        state.updated_at = now
         _LOGGER.debug(
             "NDW feed %s: %s situations, %s kept",
             key,
@@ -371,7 +396,9 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
             for item in (state.items or {}).values():
                 if end_passed(parse_dt(item.get("end")), now):
                     continue
-                merge_into(bucket, copy.deepcopy(item))
+                clone = copy.deepcopy(item)
+                clone["feed"] = key  # lets the card tell closures from works
+                merge_into(bucket, clone)
         items = sorted(merged.values(), key=lambda i: (i.get("start") or "", i["id"]))
         live = sorted(
             incidents.values(), key=lambda i: (i.get("distance_km") or 0, i["id"])
