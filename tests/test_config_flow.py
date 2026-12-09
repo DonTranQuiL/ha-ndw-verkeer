@@ -1,130 +1,124 @@
+"""Config and options flow."""
+
+from __future__ import annotations
+
 from unittest.mock import patch
 
 import pytest
-from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 from custom_components.ndw_verkeer.const import (
     CONF_INSTANCE_NAME,
+    CONF_LOCATION,
+    CONF_RADIUS_KM,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
+    CONF_USE_HOME,
     DOMAIN,
 )
 
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Enable loading custom components during testing."""
-    yield
+from .conftest import make_entry, options
 
 
-@pytest.mark.asyncio
-async def test_form_user_success(hass):
-    """Test we can create an entry through the user step."""
+def _user_input(**overrides):
+    data = {CONF_INSTANCE_NAME: "Kerkrade", **options()}
+    data.update(overrides)
+    return data
+
+
+async def _start(hass: HomeAssistant):
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["type"] is FlowResultType.FORM
+    return result
 
+
+async def test_user_flow_creates_entry(hass: HomeAssistant, home) -> None:
+    result = await _start(hass)
     with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_INSTANCE_NAME: "A12 Hinder",
-                CONF_SEARCH_TERMS: "A12",
-                CONF_SCAN_INTERVAL: 600,
-            },
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_SEARCH_TERMS: " A76 , ,Heerlen "})
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "NDW Verkeer (Kerkrade)"
+    assert result["data"] == {CONF_INSTANCE_NAME: "Kerkrade"}
+    assert result["options"][CONF_SEARCH_TERMS] == "A76, Heerlen"
+    assert result["options"][CONF_RADIUS_KM] == 10.0
+    assert result["result"].version == 2
+
+
+async def test_user_flow_requires_radius_or_terms(hass: HomeAssistant, home) -> None:
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        _user_input(**{CONF_RADIUS_KM: 0, CONF_SEARCH_TERMS: " , "}),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "radius_or_terms"}
+
+
+async def test_user_flow_rejects_blank_name(hass: HomeAssistant, home) -> None:
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input(**{CONF_INSTANCE_NAME: "   "})
+    )
+    assert result["errors"] == {CONF_INSTANCE_NAME: "required"}
+
+
+async def test_user_flow_rejects_short_interval(hass: HomeAssistant, home) -> None:
+    result = await _start(hass)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], _user_input(**{CONF_SCAN_INTERVAL: 300})
         )
 
-    assert result2["type"] == FlowResultType.CREATE_ENTRY
-    assert result2["title"] == "NDW Verkeer (A12 Hinder)"
-    assert result2["data"][CONF_INSTANCE_NAME] == "A12 Hinder"
-    assert result2["data"][CONF_SEARCH_TERMS] == "A12"
-    assert result2["options"][CONF_SCAN_INTERVAL] == 600
-    assert result2["options"][CONF_SEARCH_TERMS] == "A12"
 
-
-@pytest.mark.asyncio
-async def test_form_user_invalid_scan_interval(hass):
-    """Test we handle invalid scan interval."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
+async def test_user_flow_needs_a_home_location(hass: HomeAssistant) -> None:
+    await hass.config.async_update(latitude=0, longitude=0)
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input()
     )
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_INSTANCE_NAME: "A12 Hinder",
-            CONF_SEARCH_TERMS: "A12",
-            CONF_SCAN_INTERVAL: 60,  # Below the 300 minimum limit
-        },
-    )
-    assert result2["type"] == FlowResultType.FORM
-    assert result2["errors"] == {CONF_SCAN_INTERVAL: "invalid_scan_interval"}
+    assert result["errors"] == {CONF_USE_HOME: "no_home_location"}
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            _user_input(
+                **{
+                    CONF_USE_HOME: False,
+                    CONF_LOCATION: {"latitude": 50.88, "longitude": 5.98},
+                }
+            ),
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.asyncio
-async def test_form_user_invalid_terms(hass):
-    """Test we handle empty search terms properly."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
+async def test_duplicate_name_aborts(hass: HomeAssistant, home) -> None:
+    make_entry().add_to_hass(hass)
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input()
     )
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_INSTANCE_NAME: "A12 Hinder",
-            CONF_SEARCH_TERMS: "   ",
-            CONF_SCAN_INTERVAL: 300,
-        },
-    )
-    assert result2["type"] == FlowResultType.FORM
-    assert result2["errors"] == {"base": "invalid_terms"}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
-@pytest.mark.asyncio
-async def test_options_flow(hass):
-    """Test the options flow for changing settings."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_INSTANCE_NAME: "A12", CONF_SEARCH_TERMS: "A12"},
-        options={CONF_SCAN_INTERVAL: 300, CONF_SEARCH_TERMS: "A12"},
-    )
+async def test_options_flow(hass: HomeAssistant, home) -> None:
+    entry = make_entry()
     entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_SEARCH_TERMS: "A15",
-            CONF_SCAN_INTERVAL: 600,
-        },
-    )
-    assert result2["type"] == FlowResultType.CREATE_ENTRY
-    assert result2["data"][CONF_SEARCH_TERMS] == "A15"
-    assert result2["data"][CONF_SCAN_INTERVAL] == 600
-
-
-@pytest.mark.asyncio
-async def test_options_flow_invalid_scan_interval(hass):
-    """Test options flow rejects invalid scan intervals."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_INSTANCE_NAME: "A12", CONF_SEARCH_TERMS: "A12"},
-        options={CONF_SCAN_INTERVAL: 300, CONF_SEARCH_TERMS: "A12"},
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_SEARCH_TERMS: "A15",
-            CONF_SCAN_INTERVAL: 100,  # Below minimum
-        },
-    )
-    assert result2["type"] == FlowResultType.FORM
-    assert result2["errors"] == {CONF_SCAN_INTERVAL: "invalid_scan_interval"}
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        bad = await hass.config_entries.options.async_configure(
+            result["flow_id"], options(**{CONF_RADIUS_KM: 0, CONF_SEARCH_TERMS: ""})
+        )
+        assert bad["errors"] == {"base": "radius_or_terms"}
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], options(**{CONF_RADIUS_KM: 5, CONF_SEARCH_TERMS: "A76"})
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_RADIUS_KM] == 5.0
+    assert entry.options[CONF_SEARCH_TERMS] == "A76"
