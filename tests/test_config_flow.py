@@ -46,7 +46,7 @@ async def test_user_flow_creates_entry(hass: HomeAssistant, home) -> None:
     assert result["data"] == {CONF_INSTANCE_NAME: "Kerkrade"}
     assert result["options"][CONF_SEARCH_TERMS] == "A76, Heerlen"
     assert result["options"][CONF_RADIUS_KM] == 10.0
-    assert result["result"].version == 2
+    assert result["result"].version == 3
 
 
 async def test_user_flow_requires_radius_or_terms(hass: HomeAssistant, home) -> None:

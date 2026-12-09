@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 DOMAIN: Final = "ndw_verkeer"
+# Config entry version: 1 = 1.0.x, 2 = first 1.1 beta, 3 = radius around home.
+ENTRY_VERSION: Final = 3
 MANUFACTURER: Final = "NDW Opendata"
 
 # Config entry keys
@@ -53,3 +55,30 @@ PLATFORMS: Final = ["binary_sensor", "sensor"]
 
 STORAGE_VERSION: Final = 1
 VILD_FILE: Final = "data/vild_points.json.gz"
+
+# Situations where no record has an end time are kept this long after their
+# start (or after their last version if they have no start). In the planning
+# feed of 9 Dec 2026, 33 of 11,251 situations had no end at all; 4 of them
+# started more than a year earlier. 90 days drops those leftovers but keeps
+# open-ended works of a normal length.
+OPEN_ENDED_MAX_AGE_DAYS: Final = 90
+
+# Placeholder search terms from the 1.0.x example default
+# "Gemeente, wegnummer". They are not places, so the migration drops them.
+LEGACY_PLACEHOLDER_TERMS: Final = frozenset({"gemeente", "wegnummer"})
+
+
+def normalize_scan_interval(raw: Any) -> int:
+    """Planning-feed interval -> one inside [MIN, MAX].
+
+    The 1.0.x default (5 h), values above the 24 h maximum (seen: 180000000 s)
+    and invalid values become the 1 h default. Used by the migration and when
+    the coordinator reads the options.
+    """
+    try:
+        scan = int(float(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_SCAN_INTERVAL
+    if scan == LEGACY_DEFAULT_SCAN_INTERVAL or scan > MAX_SCAN_INTERVAL:
+        return DEFAULT_SCAN_INTERVAL
+    return max(scan, MIN_SCAN_INTERVAL)

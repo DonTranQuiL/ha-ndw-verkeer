@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.http import StaticPathConfig
@@ -26,9 +27,11 @@ from .const import (
     DEFAULT_RADIUS_KM,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    LEGACY_DEFAULT_SCAN_INTERVAL,
-    MIN_SCAN_INTERVAL,
+    ENTRY_VERSION,
+    LEGACY_PLACEHOLDER_TERMS,
+    MAX_RADIUS_KM,
     PLATFORMS,
+    normalize_scan_interval,
 )
 from .coordinator import NDWConfigEntry, NDWVerkeerCoordinator, async_get_vild
 
@@ -135,34 +138,78 @@ async def async_unload_entry(hass: HomeAssistant, entry: NDWConfigEntry) -> bool
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
+def _migrate_radius(old_version: int, old: dict[str, Any]) -> float:
+    """Radius around the home zone.
+
+    1.0.x had no radius. The first 1.1 beta set it to 0 when search terms
+    existed, which turned migrated entries into a nationwide term search.
+    Only a radius the user set explicitly in that beta is kept.
+    """
+    if old_version >= 2:
+        try:
+            radius = float(old.get(CONF_RADIUS_KM) or 0)
+        except (TypeError, ValueError):
+            radius = 0.0
+        if 0 < radius <= MAX_RADIUS_KM:
+            return radius
+    return DEFAULT_RADIUS_KM
+
+
+def _migrate_terms(raw: Any) -> str:
+    """Drop the 1.0.x placeholder terms "Gemeente" and "wegnummer"."""
+    return ", ".join(
+        term.strip()
+        for term in str(raw or "").split(",")
+        if term.strip() and term.strip().lower() not in LEGACY_PLACEHOLDER_TERMS
+    )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Migrate 1.0.x entries (search terms only) to version 2."""
-    if entry.version > 2:
+    """Migrate older entries to version 3 (radius around home).
+
+    v1 (1.0.x): search terms only, stored in data and/or options.
+    v2 (1.1.0-beta.1 on this branch): radius 0 when terms existed.
+    Both get the default radius of 10 km around the home zone. Search terms
+    are kept (minus placeholders) as the fallback for situations without a
+    location.
+    """
+    if entry.version > ENTRY_VERSION:
         return False
-    if entry.version == 1:
+    if entry.version < ENTRY_VERSION:
+        old_version = entry.version
         data = dict(entry.data)
         old = {**data, **entry.options}
-        scan = int(old.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
-        if scan == LEGACY_DEFAULT_SCAN_INTERVAL:
-            scan = DEFAULT_SCAN_INTERVAL
-        terms = str(old.get(CONF_SEARCH_TERMS) or "").strip()
+        terms = _migrate_terms(old.get(CONF_SEARCH_TERMS))
         options = {
-            CONF_SEARCH_TERMS: terms,
-            CONF_SCAN_INTERVAL: max(scan, MIN_SCAN_INTERVAL),
-            # 0 = no radius: existing setups keep matching on search terms
-            # across the whole country, exactly as before. Users can switch
-            # the radius on in the options.
-            CONF_RADIUS_KM: 0.0 if terms else DEFAULT_RADIUS_KM,
-            CONF_NEAR_KM: DEFAULT_NEAR_KM,
-            CONF_USE_HOME: True,
-            CONF_INCLUDE_INCIDENTS: True,
+            key: value
+            for key, value in entry.options.items()
+            if key not in (CONF_INSTANCE_NAME,)
         }
+        options.update(
+            {
+                CONF_SEARCH_TERMS: terms,
+                CONF_SCAN_INTERVAL: normalize_scan_interval(
+                    old.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+                ),
+                CONF_RADIUS_KM: _migrate_radius(old_version, old),
+            }
+        )
+        options.setdefault(CONF_NEAR_KM, DEFAULT_NEAR_KM)
+        options.setdefault(CONF_USE_HOME, True)
+        options.setdefault(CONF_INCLUDE_INCIDENTS, True)
         new_data = {CONF_INSTANCE_NAME: data.get(CONF_INSTANCE_NAME, entry.title)}
         hass.config_entries.async_update_entry(
-            entry, data=new_data, options=options, version=2
+            entry, data=new_data, options=options, version=ENTRY_VERSION
         )
+        # The 1.0.x cache and debug files in /config are no longer used; the
+        # feed state lives in .storage now.
         await hass.async_add_executor_job(
             _remove_files, _legacy_files(hass, new_data[CONF_INSTANCE_NAME])
         )
-        _LOGGER.info("Migrated NDW Verkeer entry %s to version 2", entry.title)
+        _LOGGER.info(
+            "Migrated NDW Verkeer entry %s from version %s to version %s",
+            entry.title,
+            old_version,
+            ENTRY_VERSION,
+        )
     return True

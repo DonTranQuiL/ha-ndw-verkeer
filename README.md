@@ -86,9 +86,10 @@ This integration was created with significant collaboration, testing, and debugg
 * ✅ **Radius around your home**: shows everything within a radius (default 10 km) of your home zone or a point you pick. The distance is measured to the works themselves, points *and* road segments, using the GPS geometry NDW publishes for almost every situation. Detour routes are ignored, so works 30 km away do not show up because their detour passes your street.
 * ✅ **Nearby flag**: situations within the "nearby" distance (default 1 km) are marked and switch on a *Traffic disruption nearby* binary sensor, handy for automations.
 * ✅ **Live incidents**: optionally adds NDW's live feed (*actueel beeld*) with accidents, broken-down vehicles and jams, checked every 5 minutes.
-* ✅ **Search terms (optional)**: road numbers, streets or places, comma separated (e.g. `A76, Heerlen`). With a radius both have to match; with radius 0 the terms search the whole country, like version 1.0.
+* ✅ **Search terms (optional fallback)**: road numbers, streets or places, comma separated (e.g. `A76, Heerlen`). The radius decides for every situation that has a location (GPS, or a road location from the VILD table). Search terms are only used for the few situations that have neither. If you set the radius to `0`, the radius is switched off and the search terms decide for everything, nationwide.
 * ✅ **Readable locations**: the street and place (e.g. `Peschbeemdenstraat Kerkrade`, `A76 Simpelveld (afrit)`) instead of only *Gemeente X*. When NDW gives no coordinates, the bundled VILD location table (NDW's road location codes) is used.
 * ✅ **Light on NDW and on your Home Assistant**: unchanged feeds are not downloaded again (HTTP ETag / 304), the XML is streamed and parsed in a worker thread, and only situations near you are processed fully. The national planning feed (14 MB compressed, about 11,000 situations) takes about 3 seconds and 25-30 MB of memory on a desktop CPU; expect a few times longer on a Raspberry Pi.
+* ✅ **Open-ended situations**: if no record of a situation has an end time, it stays for 90 days after its start (or after its last change if it has no start) and is then dropped. If at least one record has an end, the latest of those ends is used.
 * ✅ **Local times**: start and end are shown in your Home Assistant time zone.
 * ✅ **Honest status**: when NDW cannot be reached the sensors become *unavailable* instead of showing stale data, and the diagnostic sensors show what failed.
 * ✅ **Dutch and English** for the setup screens, entities and the card.
@@ -129,7 +130,7 @@ Go to **Settings > Devices & services > Add integration** and search for **NDW V
 | Instance name | | Used in the device and entity names, e.g. `Kerkrade` gives `sensor.ndw_verkeer_kerkrade`. |
 | Radius (km) | 10 | Keep situations within this distance. `0` = no radius (search terms only, nationwide). |
 | "Nearby" distance (km) | 1 | Situations this close are flagged `near` and switch on the nearby sensor. |
-| Search terms | empty | Optional, comma separated. Combined with the radius (both must match). |
+| Search terms | empty | Optional, comma separated. Fallback for situations without a location. With radius `0`: term-only mode, nationwide. |
 | Use the home location | on | Measures from your home zone. Turn off to pick another point on the map. |
 | Custom location | home | Only used when *Use the home location* is off. |
 | Live incidents | on | Adds the live incidents feed (checked every 5 minutes). |
@@ -139,7 +140,9 @@ You need either a radius or at least one search term.
 
 ### Upgrading from 1.0.x
 
-Your existing entries are migrated automatically and keep working as before: they get radius `0` (nationwide search on your terms), and a 5-hour interval becomes the new 1-hour default. Open **Configure** and set a radius to switch to the new location mode. The old cache and debug files in your config folder are removed.
+Your existing entries are migrated automatically to the radius mode: they get the default radius of 10 km around your home zone, and your search terms are kept as the fallback for situations without a location. The placeholder terms `Gemeente` and `wegnummer` from the 1.0.x example are removed. The old 5-hour default interval and any interval above 24 hours (for example 180000000 seconds) become the new 1-hour default.
+
+The migration also deletes the old 1.0.x cache and debug files (`.ndw_verkeer_<name>.json` and `.ndw_verkeer_debug_<name>.txt`) in your config folder (`/config`). They are no longer used.
 
 ## 📊 Entities
 

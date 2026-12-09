@@ -42,13 +42,14 @@ from .const import (
     CONF_USE_HOME,
     DEFAULT_NEAR_KM,
     DEFAULT_RADIUS_KM,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     FEEDS,
     FETCH_TIMEOUT,
     LIVE_SCAN_INTERVAL,
+    OPEN_ENDED_MAX_AGE_DAYS,
     STORAGE_VERSION,
     VILD_FILE,
+    normalize_scan_interval,
 )
 from .datex import FilterContext, StreamParser, merge_into, parse_dt
 
@@ -56,7 +57,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CHUNK_SIZE = 256 * 1024
 # Bump when the parser output changes, so cached items are thrown away.
-PARSER_VERSION = 2
+PARSER_VERSION = 3  # 3: radius/terms logic, open-ended max age
 _VILD_KEY = f"{DOMAIN}_vild"
 
 
@@ -152,6 +153,21 @@ def publish_item(item: dict[str, Any], now: datetime) -> dict[str, Any]:
     return out
 
 
+def item_expired(item: dict[str, Any], now: datetime) -> bool:
+    """True when a cached item has ended, or is an old open-ended leftover.
+
+    The parser applies the same rules while reading a feed; this repeats them
+    for items that come back unchanged (304) or from the stored cache.
+    """
+    end = parse_dt(item.get("end"))
+    if end is not None:
+        return end < now
+    reference = parse_dt(item.get("start"))
+    return reference is not None and now - reference > timedelta(
+        days=OPEN_ENDED_MAX_AGE_DAYS
+    )
+
+
 class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
     """Fetch, filter and merge the NDW feeds for one config entry."""
 
@@ -166,7 +182,7 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         self.radius_km = float(options.get(CONF_RADIUS_KM, DEFAULT_RADIUS_KM))
         self.near_km = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
         self.include_incidents = bool(options.get(CONF_INCLUDE_INCIDENTS, True))
-        self.scan_interval = int(options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        self.scan_interval = normalize_scan_interval(options.get(CONF_SCAN_INTERVAL))
         self.home = self._resolve_home(hass, options)
         self._vild = vild
         self.feeds: dict[str, FeedState] = {
@@ -363,8 +379,7 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         for key, state in self.feeds.items():
             bucket = incidents if key == "live" else merged
             for item in (state.items or {}).values():
-                end = parse_dt(item.get("end"))
-                if end is not None and end < now:
+                if item_expired(item, now):
                     continue
                 merge_into(bucket, copy.deepcopy(item))
         items = sorted(merged.values(), key=lambda i: (i.get("start") or "", i["id"]))

@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_RADIUS_KM,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    ENTRY_VERSION,
     MAX_RADIUS_KM,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
@@ -135,7 +136,7 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
 class NDWVerkeerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for NDW Verkeer."""
 
-    VERSION = 2
+    VERSION = ENTRY_VERSION
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

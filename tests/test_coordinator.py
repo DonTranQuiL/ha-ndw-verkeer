@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.ndw_verkeer.const import FEED_LIVE, FEED_PLANNED
+from custom_components.ndw_verkeer.coordinator import NDWVerkeerCoordinator
 
 from .conftest import make_entry, mock_feeds
 
@@ -190,3 +191,44 @@ async def test_restart_revalidates_cache_instead_of_serving_it(
     for call in aioclient_mock.mock_calls:
         assert "If-None-Match" in call[3]
     assert [i["id"] for i in entry.runtime_data.data.items] == ids
+
+
+async def test_cached_open_ended_item_expires_after_90_days(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """304 reuse must not keep a forgotten open-ended situation forever."""
+    from custom_components.ndw_verkeer.coordinator import item_expired
+
+    now = datetime(2026, 12, 9, 20, 30, tzinfo=UTC)
+    assert not item_expired({"start": "2026-11-01T00:00:00+00:00", "end": None}, now)
+    assert item_expired({"start": "2026-06-01T00:00:00+00:00", "end": None}, now)
+    assert item_expired({"start": None, "end": "2026-12-01T00:00:00+00:00"}, now)
+    assert not item_expired({"start": None, "end": None}, now)
+
+    mock_feeds(aioclient_mock)
+    entry = make_entry()
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    planned = coordinator.feeds["planned"]
+    planned.items["OLD_OPEN"] = {
+        "id": "OLD_OPEN",
+        "start": "2026-01-01T00:00:00+00:00",
+        "end": None,
+    }
+    aioclient_mock.clear_requests()
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    await coordinator.async_force_refresh()
+    assert "OLD_OPEN" not in [i["id"] for i in coordinator.data.items]
+
+
+async def test_huge_stored_interval_is_normalised(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    mock_feeds(aioclient_mock)
+    entry = make_entry(scan_interval=180000000)
+    await _setup(hass, entry)
+    # Entries on the current version are not migrated; normalised at runtime.
+    assert entry.runtime_data.scan_interval == 3600
+
+    entry2 = make_entry(scan_interval=60)
+    assert NDWVerkeerCoordinator(hass, entry2, {}).__dict__["scan_interval"] == 900

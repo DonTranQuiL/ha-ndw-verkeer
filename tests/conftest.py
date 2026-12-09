@@ -19,6 +19,7 @@ from custom_components.ndw_verkeer.const import (
     CONF_SEARCH_TERMS,
     CONF_USE_HOME,
     DOMAIN,
+    ENTRY_VERSION,
     FEED_CLOSURES,
     FEED_LIVE,
     FEED_PLANNED,
@@ -84,7 +85,7 @@ def make_entry(**overrides: Any) -> MockConfigEntry:
         title="NDW Verkeer (Kerkrade)",
         data={CONF_INSTANCE_NAME: "Kerkrade"},
         options=options(**overrides),
-        version=2,
+        version=ENTRY_VERSION,
     )
 
 

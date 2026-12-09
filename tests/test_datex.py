@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import gzip
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -86,9 +86,21 @@ def test_alternative_route_geometry_is_ignored(planning):
     assert wide["RWS01_P464012_3"]["location"].startswith(("A", "N"))
 
 
-def test_search_terms_are_combined_with_radius(planning):
-    result = parse_bytes(planning, ctx(terms=["kerkrade"]))
-    assert set(result) == {"NDW03_649318"}
+def test_search_terms_do_not_narrow_the_radius(planning):
+    """Located situations are decided by the radius alone, not by the terms."""
+    without_terms = parse_bytes(planning, ctx())
+    with_terms = parse_bytes(planning, ctx(terms=["kerkrade"]))
+    assert set(with_terms) == set(without_terms)
+    assert len(with_terms) == 4
+
+
+def test_terms_are_fallback_for_situations_without_location(planning):
+    stripped = _strip_location(planning, b"NDW03_653976")  # Emmen, far away
+    assert "NDW03_653976" not in parse_bytes(stripped, ctx())
+    assert "NDW03_653976" in parse_bytes(stripped, ctx(terms=["emmen"]))
+    # Inside the radius the terms still do not remove located situations.
+    result = parse_bytes(stripped, ctx(terms=["emmen"]))
+    assert "NDW03_649318" in result
 
 
 def test_search_terms_without_radius_search_the_whole_country(planning):
@@ -114,17 +126,22 @@ def test_vild_fallback_when_there_is_no_gps(planning):
     assert vild_only[0]["distance_km"] < 0.01
 
 
-def test_text_fallback_without_coordinates(planning):
-    """Strip the geometry of a real situation: only search terms can match it."""
-    raw = gzip.decompress(planning)
-    start = raw.index(b'<sit:situation id="NDW03_649318')
+def _strip_location(feed: bytes, situation_id: bytes) -> bytes:
+    """Remove every <locationReference> of one real situation (gzip in/out)."""
+    raw = gzip.decompress(feed)
+    start = raw.index(b'<sit:situation id="' + situation_id)
     end = raw.index(b"</sit:situation>", start)
     sit = raw[start:end]
     while b"<sit:locationReference" in sit:
         a = sit.index(b"<sit:locationReference")
         b = sit.index(b"</sit:locationReference>", a) + len(b"</sit:locationReference>")
         sit = sit[:a] + sit[b:]
-    stripped = gzip.compress(raw[:start] + sit + raw[end:])
+    return gzip.compress(raw[:start] + sit + raw[end:])
+
+
+def test_text_fallback_without_coordinates(planning):
+    """Strip the geometry of a real situation: only search terms can match it."""
+    stripped = _strip_location(planning, b"NDW03_649318")
     assert "NDW03_649318" not in parse_bytes(stripped, ctx())
     result = parse_bytes(stripped, ctx(terms=["peschbeemden"]))
     assert result["NDW03_649318"]["located_by"] == "text"
@@ -215,3 +232,43 @@ def test_gps_only_incident_is_named_after_nearest_vild_point() -> None:
     assert datex._vild_label(entry) == "N230 Maarsseveen (kruising)"
     # Nothing within 3 km in the North Sea.
     assert datex.nearest_vild(VILD, (52.6, 3.5)) is None
+
+
+OPENENDED_HOMES = {
+    # centre points of real open-ended / partly open-ended situations
+    "RWS01_M1092355_MAIN": (52.207, 5.370),  # mixed: one record ends 10 Dec 04:00
+    "RWS01_M1192088_MAIN": (52.07, 4.39),  # mixed: one record ended 9 Dec 04:00
+    "RWS01_M752424_MAIN": (52.975, 5.92),  # no end, started 2022-01-10
+    "RWS01_M921673_MAIN": (52.018, 5.125),  # no end, started 2024-06-28
+}
+
+
+def _openended(sid: str, now: datetime) -> dict:
+    data = fixture_bytes("openended_sample.xml.gz")
+    return parse_bytes(data, ctx(home=OPENENDED_HOMES[sid], radius_km=3, now=now))
+
+
+def test_latest_known_end_is_used_when_some_records_have_no_end():
+    """One record without an end must not make the situation open-ended."""
+    before = datetime(2026, 12, 9, 23, 0, tzinfo=UTC)
+    item = _openended("RWS01_M1092355_MAIN", before)["RWS01_M1092355_MAIN"]
+    assert item["end"] == "2026-12-10T04:00:00+00:00"
+    after = datetime(2026, 12, 10, 5, 0, tzinfo=UTC)
+    assert "RWS01_M1092355_MAIN" not in _openended("RWS01_M1092355_MAIN", after)
+
+    # The other mixed situation ended at 04:00 UTC on 9 Dec.
+    assert "RWS01_M1192088_MAIN" not in _openended("RWS01_M1192088_MAIN", NOW)
+
+
+@pytest.mark.parametrize("sid", ["RWS01_M752424_MAIN", "RWS01_M921673_MAIN"])
+def test_fully_open_ended_situation_older_than_90_days_is_dropped(sid):
+    assert sid not in _openended(sid, NOW)
+
+
+def test_fully_open_ended_situation_within_90_days_is_kept():
+    start = datetime(2022, 1, 10, 11, 0, tzinfo=UTC)  # RWS01_SM752424_D2
+    soon = start + timedelta(days=89)
+    item = _openended("RWS01_M752424_MAIN", soon)["RWS01_M752424_MAIN"]
+    assert item["end"] is None
+    late = start + timedelta(days=91)
+    assert "RWS01_M752424_MAIN" not in _openended("RWS01_M752424_MAIN", late)

@@ -18,7 +18,7 @@
           "instance_name": "Wordt gebruikt in de namen van het apparaat en de entiteiten.",
           "radius_km": "Toont wegwerkzaamheden, afsluitingen en evenementen binnen deze afstand van de locatie, gemeten tot het werk zelf (punten en wegvakken).",
           "near_km": "Meldingen binnen deze afstand worden als dichtbij gemarkeerd en zetten de sensor \"Hinder dichtbij\" aan.",
-          "search_terms": "Alleen meldingen bewaren waarvan de tekst overeenkomt met een van deze termen. Werkt samen met de straal; met straal 0 wordt in heel Nederland gezocht.",
+          "search_terms": "Alleen als terugval: wordt gebruikt voor meldingen zonder gps en zonder bekende weglocatie. Met straal 0 staat de straal uit en zoeken de termen in heel Nederland.",
           "use_home_location": "Zet uit om de eigen locatie hieronder te gebruiken in plaats van je thuiszone.",
           "location": "Wordt alleen gebruikt als \"Thuislocatie gebruiken\" uit staat.",
           "include_incidents": "Voegt de live feed van het NDW (actueel beeld) toe, elke 5 minuten gecontroleerd.",
@@ -53,7 +53,7 @@
         "data_description": {
           "radius_km": "Toont wegwerkzaamheden, afsluitingen en evenementen binnen deze afstand van de locatie, gemeten tot het werk zelf (punten en wegvakken).",
           "near_km": "Meldingen binnen deze afstand worden als dichtbij gemarkeerd en zetten de sensor \"Hinder dichtbij\" aan.",
-          "search_terms": "Alleen meldingen bewaren waarvan de tekst overeenkomt met een van deze termen. Werkt samen met de straal; met straal 0 wordt in heel Nederland gezocht.",
+          "search_terms": "Alleen als terugval: wordt gebruikt voor meldingen zonder gps en zonder bekende weglocatie. Met straal 0 staat de straal uit en zoeken de termen in heel Nederland.",
           "use_home_location": "Zet uit om de eigen locatie hieronder te gebruiken in plaats van je thuiszone.",
           "location": "Wordt alleen gebruikt als \"Thuislocatie gebruiken\" uit staat.",
           "include_incidents": "Voegt de live feed van het NDW (actueel beeld) toe, elke 5 minuten gecontroleerd.",

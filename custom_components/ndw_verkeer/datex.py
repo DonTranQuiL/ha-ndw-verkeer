@@ -17,9 +17,11 @@ import math
 import re
 import zlib
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from xml.etree.ElementTree import XMLPullParser
+
+from .const import OPEN_ENDED_MAX_AGE_DAYS
 
 NS_SIT = "http://datex2.eu/schema/3/situation"
 NS_COM = "http://datex2.eu/schema/3/common"
@@ -40,6 +42,8 @@ T_END = f"{{{NS_COM}}}overallEndTime"
 T_PERIOD = f"{{{NS_COM}}}validPeriod"
 T_PERIOD_START = f"{{{NS_COM}}}startOfPeriod"
 T_PERIOD_END = f"{{{NS_COM}}}endOfPeriod"
+T_SIT_VERSION = f"{{{NS_SIT}}}situationVersionTime"
+END_TAGS = frozenset({T_END, T_PERIOD_END})
 
 R_EARTH_KM = 6371.0088
 KM_PER_DEG = 111.195
@@ -406,7 +410,7 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     records = [rec for rec in sit if rec.tag == T_RECORD]
     types: list[str] = []
     end_text = ""
-    open_ended = False
+    version_text = sit.findtext(T_SIT_VERSION) or ""
     polylines: list[list[tuple[float, float]]] = []
     codes: list[str] = []
     for rec in records:
@@ -415,17 +419,22 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
             types.append(rtype)
         validity = rec.find(T_VALIDITY)
         if validity is not None:
-            ends = [n.text for n in validity.iter(T_END) if n.text]
-            if not ends:
-                open_ended = True
-            elif max(ends) > end_text:
+            # overallEndTime and the end of each validPeriod both count. A
+            # record without an end does not make the situation open-ended:
+            # the latest known end across all records is used.
+            ends = [
+                n.text
+                for n in validity.iter()
+                if n.tag in END_TAGS and n.text and n.text.strip()
+            ]
+            if ends and max(ends) > end_text:
                 end_text = max(ends)
         _geometry(rec, polylines, codes)
 
     unique_types = list(dict.fromkeys(types))
     if ctx.incidents_only and not INCIDENT_TYPES.intersection(unique_types):
         return None
-    end = None if open_ended else parse_dt(end_text)
+    end = parse_dt(end_text) if end_text else None
     if end is not None and end < ctx.now:
         return None
 
@@ -448,9 +457,14 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
     )
     if radius_on and distance is not None and distance > ctx.radius_km:
         return None
-    if not ctx.terms and (not radius_on or distance is None):
-        # Nothing to match on: no radius (config prevents that) or radius
-        # mode without coordinates and no search terms to fall back on.
+    # Who decides:
+    # - radius on and the situation has a location (GPS, or VILD via AlertC):
+    #   the radius alone. Search terms are not applied on top.
+    # - radius on, no location: search terms are the fallback (drop if none).
+    # - radius 0 (explicit term-only mode): search terms, nationwide.
+    located = distance is not None
+    terms_decide = not (radius_on and located)
+    if terms_decide and not ctx.terms:
         return None
 
     # Phase 2: full read of the (few) survivors.
@@ -576,6 +590,16 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
         " - ".join(parts) or impact or municipality or "Geen details beschikbaar"
     )
 
+    if end is None:
+        # No record has an end. Keep it for OPEN_ENDED_MAX_AGE_DAYS after it
+        # started (or after its last version if it has no start), then treat
+        # it as forgotten by the source and drop it.
+        reference = start or parse_dt(version_text)
+        if reference is not None and ctx.now - reference > timedelta(
+            days=OPEN_ENDED_MAX_AGE_DAYS
+        ):
+            return None
+
     type_hinder = (
         max(unique_types, key=lambda t: TYPE_PRIORITY.get(t, 0))
         if unique_types
@@ -587,8 +611,8 @@ def parse_situation(sit, ctx: FilterContext) -> dict[str, Any] | None:
         creation_refs[0] if creation_refs else "",
     )
 
-    # Search terms are combined with the radius: both have to match.
-    if ctx.terms:
+    # Search terms only decide when the radius cannot (see above).
+    if terms_decide and ctx.terms:
         haystack = " ".join(
             [
                 location,

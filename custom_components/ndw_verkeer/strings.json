@@ -18,7 +18,7 @@
           "instance_name": "Used in the device and entity names.",
           "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
           "near_km": "Situations within this distance are flagged as nearby and switch on the \"Traffic disruption nearby\" sensor.",
-          "search_terms": "Only keep situations whose text matches one of these terms. Combined with the radius; with radius 0 they search the whole country.",
+          "search_terms": "Fallback only: used for situations that have no GPS and no known road location. With radius 0 the radius is off and the terms search the whole country.",
           "use_home_location": "Turn off to use the custom location below instead of your home zone.",
           "location": "Only used when \"Use the home location\" is off.",
           "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
@@ -53,7 +53,7 @@
         "data_description": {
           "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
           "near_km": "Situations within this distance are flagged as nearby and switch on the \"Traffic disruption nearby\" sensor.",
-          "search_terms": "Only keep situations whose text matches one of these terms. Combined with the radius; with radius 0 they search the whole country.",
+          "search_terms": "Fallback only: used for situations that have no GPS and no known road location. With radius 0 the radius is off and the terms search the whole country.",
           "use_home_location": "Turn off to use the custom location below instead of your home zone.",
           "location": "Only used when \"Use the home location\" is off.",
           "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
