@@ -47,6 +47,12 @@ def load_vild() -> dict[str, list]:
         return json.load(handle)["points"]
 
 
+@pytest.fixture(autouse=True, scope="session")
+def mock_bluetooth_adapters():
+    """Skip Bluetooth adapter mocking (ndw_verkeer does not use Bluetooth)."""
+    return
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable loading custom components during testing."""
