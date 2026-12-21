@@ -6,9 +6,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.ndw_verkeer.const import DOMAIN
+from custom_components.ndw_verkeer.const import CONF_INCLUDE_HISTORY, DOMAIN
 
-from .conftest import make_entry, mock_feeds
+from .conftest import make_entry, mock_feeds, options
 
 
 async def _setup(hass, aioclient_mock, **opts):
@@ -107,3 +107,44 @@ async def test_incidents_in_radius(
         "binary_sensor.ndw_verkeer_kerkrade_traffic_disruption_nearby"
     )
     assert near.state == "on"
+
+
+async def test_main_sensor_without_history(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """When include_history is off (new installs), history is omitted."""
+    await _setup(hass, aioclient_mock, include_history=False)
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+    attrs = state.attributes
+    assert attrs["count"] == len(attrs["items"]) == 6
+    assert "history" not in attrs
+
+
+async def test_main_sensor_history_toggle(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """Toggling include_history in options removes and restores history."""
+    entry = await _setup(hass, aioclient_mock)
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+    assert state.attributes["history"] == state.attributes["items"][1:]
+
+    # Turn history off via options flow.
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], options(**{CONF_INCLUDE_HISTORY: False})
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+    assert "history" not in state.attributes
+    assert len(state.attributes["items"]) == 6
+
+    # Turn history back on via options flow.
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], options(**{CONF_INCLUDE_HISTORY: True})
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+    assert state.attributes["history"] == state.attributes["items"][1:]

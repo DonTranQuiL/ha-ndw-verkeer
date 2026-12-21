@@ -32,6 +32,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_INCLUDE_HISTORY,
     CONF_INCLUDE_INCIDENTS,
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
@@ -188,6 +189,7 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         self.radius_km = float(options.get(CONF_RADIUS_KM, DEFAULT_RADIUS_KM))
         self.near_km = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
         self.include_incidents = bool(options.get(CONF_INCLUDE_INCIDENTS, True))
+        self.include_history = bool(options.get(CONF_INCLUDE_HISTORY, True))
         self.scan_interval = normalize_scan_interval(options.get(CONF_SCAN_INTERVAL))
         self.home = self._resolve_home(hass, options)
         self._vild = vild

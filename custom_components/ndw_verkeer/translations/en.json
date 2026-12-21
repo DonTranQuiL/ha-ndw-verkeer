@@ -48,7 +48,8 @@
           "use_home_location": "Use the home location",
           "location": "Custom location",
           "include_incidents": "Live incidents (accidents, broken-down vehicles, jams)",
-          "scan_interval": "Planning feed update interval (seconds, minimum 900)"
+          "scan_interval": "Planning feed update interval (seconds, minimum 900)",
+          "include_history": "Legacy history attribute (1.0 dashboards, deprecated)"
         },
         "data_description": {
           "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
@@ -57,7 +58,8 @@
           "use_home_location": "Turn off to use the custom location below instead of your home zone.",
           "location": "Only used when \"Use the home location\" is off.",
           "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
-          "scan_interval": "NDW renews the national planning feed every 15 minutes, so a shorter interval is not useful. Unchanged feeds cost almost nothing (HTTP 304)."
+          "scan_interval": "NDW renews the national planning feed every 15 minutes, so a shorter interval is not useful. Unchanged feeds cost almost nothing (HTTP 304).",
+          "include_history": "Includes the legacy history attribute (a copy of items without the first entry) for 1.0 dashboards. Deprecated and off by default for new installs; turn off to reduce frontend state size."
         }
       }
     },
