@@ -23,6 +23,9 @@
   <a href="https://github.com/DonTranQuiL/ha-ndw-verkeer/actions">
     <img src="https://img.shields.io/github/actions/workflow/status/DonTranQuiL/ha-ndw-verkeer/hacs.yaml?style=for-the-badge&label=HACS%20VALIDATION&color=5dbb0f" alt="HACS Validation">
   </a>
+  <a href="https://github.com/DonTranQuiL/ha-ndw-verkeer/actions/workflows/codeql.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/DonTranQuiL/ha-ndw-verkeer/codeql.yml?style=for-the-badge&label=CodeQL" alt="CodeQL">
+  </a>
 
   <!-- Code Quality -->
   <a href="https://github.com/pre-commit/pre-commit">
@@ -322,3 +325,9 @@ Replace `JOUWPLAATS` with your instance name.
 
 * NDW open data: planning feed (*wegwerkzaamheden en evenementen*), temporary traffic measures (*afsluitingen*) and *actueel beeld*, published under the NDW open data terms.
 * The bundled VILD location table (`data/vild_points.json.gz`, version 6.14.A) is built from NDW's VILD release with `scripts/build_vild.py`.
+
+## 🔒 Security & Privacy
+
+- **Automated security scanning:** Continuously scanned on every commit, pull request, and weekly schedule with [GitHub CodeQL](https://github.com/DonTranQuiL/ha-ndw-verkeer/actions/workflows/codeql.yml) and **Dependabot** vulnerability alerts.
+- **No telemetry or tracking:** This integration does not collect analytics or phone home — it only communicates with its configured data source and your local Home Assistant instance.
+- **Responsible disclosure:** Private vulnerability reporting is enabled. See [SECURITY.md](https://github.com/DonTranQuiL/ha-ndw-verkeer/security/policy) to report a security issue privately.
