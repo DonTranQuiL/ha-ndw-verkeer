@@ -9,6 +9,7 @@ from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ndw_verkeer.const import (
+    CONF_INCLUDE_HISTORY,
     CONF_INCLUDE_INCIDENTS,
     CONF_INSTANCE_NAME,
     CONF_RADIUS_KM,
@@ -61,6 +62,7 @@ async def test_migrate_v1_entry_gets_radius_around_home(
     assert entry.options[CONF_SEARCH_TERMS] == "Emmen"
     assert entry.options[CONF_SCAN_INTERVAL] == 3600  # old 5 h default
     assert entry.options[CONF_INCLUDE_INCIDENTS] is True
+    assert entry.options[CONF_INCLUDE_HISTORY] is True
     ids = [i["id"] for i in entry.runtime_data.data.items]
     # Emmen is 190 km away: the radius decides for located situations.
     assert "NDW03_653976" not in ids

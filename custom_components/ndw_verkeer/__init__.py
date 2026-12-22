@@ -16,6 +16,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import (
+    CONF_INCLUDE_HISTORY,
     CONF_INCLUDE_INCIDENTS,
     CONF_INSTANCE_NAME,
     CONF_NEAR_KM,
@@ -197,6 +198,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         options.setdefault(CONF_NEAR_KM, DEFAULT_NEAR_KM)
         options.setdefault(CONF_USE_HOME, True)
         options.setdefault(CONF_INCLUDE_INCIDENTS, True)
+        options.setdefault(CONF_INCLUDE_HISTORY, True)
         new_data = {CONF_INSTANCE_NAME: data.get(CONF_INSTANCE_NAME, entry.title)}
         hass.config_entries.async_update_entry(
             entry, data=new_data, options=options, version=ENTRY_VERSION

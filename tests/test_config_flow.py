@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 from custom_components.ndw_verkeer.const import (
+    CONF_INCLUDE_HISTORY,
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
     CONF_RADIUS_KM,
@@ -46,6 +47,7 @@ async def test_user_flow_creates_entry(hass: HomeAssistant, home) -> None:
     assert result["data"] == {CONF_INSTANCE_NAME: "Kerkrade"}
     assert result["options"][CONF_SEARCH_TERMS] == "A76, Heerlen"
     assert result["options"][CONF_RADIUS_KM] == 10.0
+    assert result["options"][CONF_INCLUDE_HISTORY] is False
     assert result["result"].version == 3
 
 
@@ -122,3 +124,38 @@ async def test_options_flow(hass: HomeAssistant, home) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_RADIUS_KM] == 5.0
     assert entry.options[CONF_SEARCH_TERMS] == "A76"
+    assert entry.options[CONF_INCLUDE_HISTORY] is True
+
+
+async def test_options_flow_history_toggle(hass: HomeAssistant, home) -> None:
+    """Existing entries default history to on; new entries default it to off."""
+    existing = make_entry()
+    existing.add_to_hass(hass)
+    assert CONF_INCLUDE_HISTORY not in existing.options
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        form = await hass.config_entries.options.async_init(existing.entry_id)
+        history_key = next(
+            k for k in form["data_schema"].schema if k.schema == CONF_INCLUDE_HISTORY
+        )
+        assert history_key.default() is True
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], options(**{CONF_INCLUDE_HISTORY: False})
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert existing.options[CONF_INCLUDE_HISTORY] is False
+
+    new_entry = make_entry(**{CONF_INCLUDE_HISTORY: False})
+    new_entry.add_to_hass(hass)
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        form = await hass.config_entries.options.async_init(new_entry.entry_id)
+        history_key = next(
+            k for k in form["data_schema"].schema if k.schema == CONF_INCLUDE_HISTORY
+        )
+        assert history_key.default() is False
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], options(**{CONF_INCLUDE_HISTORY: True})
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert new_entry.options[CONF_INCLUDE_HISTORY] is True

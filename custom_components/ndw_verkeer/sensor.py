@@ -73,8 +73,6 @@ class NDWMainSensor(NDWEntity, SensorEntity):
             if self.coordinator.home is not None
             else 0,
             "items": items,
-            # 1.0.x: remaining matches after the first one.
-            "history": items[1:],
             "incidents": data.incidents,
             # For the Lovelace card: where "home" is, what counts as nearby
             # and how the last check of every feed went.
@@ -85,6 +83,9 @@ class NDWMainSensor(NDWEntity, SensorEntity):
             else None,
             "feeds": self.coordinator.feed_summary(),
         }
+        if self.coordinator.include_history:
+            # 1.0.x: remaining matches after the first one (deprecated).
+            attrs["history"] = items[1:]
         if self.coordinator.home is not None:
             attrs["home_latitude"], attrs["home_longitude"] = self.coordinator.home
         if items:

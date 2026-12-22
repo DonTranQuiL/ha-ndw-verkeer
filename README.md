@@ -166,7 +166,7 @@ All entities belong to one device, *NDW Verkeer (&lt;instance&gt;)*.
 | `count`, `active_count`, `near_count`, `radius_km`, `near_km` | Totals, the radius and the nearby distance. |
 | `status`, `last_success`, `feeds` | `ok` / `partial` / `error`, the time of the last good update and per feed `fresh` / `unchanged` (HTTP 304) / `error` with HTTP status, error and times. Also on the *last update status* sensor. |
 | `home_latitude`, `home_longitude` | The point the radius is measured from (used by the card map). |
-| `history` | Kept for 1.0 dashboards: `items` without the first one. |
+| `history` | Optional legacy attribute for 1.0 dashboards (`items` without the first one). Deprecated; off by default for new installs, on for existing installs (toggle in the integration options). |
 | `id`, `type`, `start`, `end`, `description`, `location`, `municipality` | The first situation, as in 1.0. |
 
 Each item has:

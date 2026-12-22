@@ -18,6 +18,7 @@ CONF_NEAR_KM: Final = "near_km"
 CONF_USE_HOME: Final = "use_home_location"
 CONF_LOCATION: Final = "location"
 CONF_INCLUDE_INCIDENTS: Final = "include_incidents"
+CONF_INCLUDE_HISTORY: Final = "include_history"
 
 # Defaults. NDW regenerates the planning feed every 15 minutes, so polling it
 # faster than that only produces fresh 13 MB downloads; the small live feeds
@@ -30,6 +31,7 @@ LIVE_SCAN_INTERVAL: Final = 300
 LEGACY_DEFAULT_SCAN_INTERVAL: Final = 18000
 DEFAULT_RADIUS_KM: Final = 10.0
 DEFAULT_NEAR_KM: Final = 1.0
+DEFAULT_INCLUDE_HISTORY: Final = False
 MAX_RADIUS_KM: Final = 100.0
 FETCH_TIMEOUT: Final = 180
 

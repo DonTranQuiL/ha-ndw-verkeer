@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_INCLUDE_HISTORY,
     CONF_INCLUDE_INCIDENTS,
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
@@ -23,6 +24,7 @@ from .const import (
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
     CONF_USE_HOME,
+    DEFAULT_INCLUDE_HISTORY,
     DEFAULT_NEAR_KM,
     DEFAULT_RADIUS_KM,
     DEFAULT_SCAN_INTERVAL,
@@ -42,6 +44,7 @@ OPTION_KEYS = (
     CONF_LOCATION,
     CONF_INCLUDE_INCIDENTS,
     CONF_SCAN_INTERVAL,
+    CONF_INCLUDE_HISTORY,
 )
 
 
@@ -130,6 +133,8 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     )
     options[CONF_RADIUS_KM] = float(options.get(CONF_RADIUS_KM, 0))
     options[CONF_NEAR_KM] = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
+    if CONF_INCLUDE_HISTORY in options:
+        options[CONF_INCLUDE_HISTORY] = bool(options[CONF_INCLUDE_HISTORY])
     return options
 
 
@@ -149,10 +154,12 @@ class NDWVerkeerConfigFlow(ConfigFlow, domain=DOMAIN):
             errors.update(_validate(self.hass, user_input))
             if not errors:
                 self._async_abort_entries_match({CONF_INSTANCE_NAME: name})
+                opts = _clean(user_input)
+                opts[CONF_INCLUDE_HISTORY] = DEFAULT_INCLUDE_HISTORY
                 return self.async_create_entry(
                     title=f"NDW Verkeer ({name})",
                     data={CONF_INSTANCE_NAME: name},
-                    options=_clean(user_input),
+                    options=opts,
                 )
         current = user_input or {}
         schema = {
@@ -183,8 +190,15 @@ class NDWVerkeerOptionsFlow(OptionsFlow):
             if not errors:
                 return self.async_create_entry(data=_clean(user_input))
         current = user_input or dict(self.config_entry.options)
+        schema = {
+            **_filter_schema(self.hass, current),
+            vol.Required(
+                CONF_INCLUDE_HISTORY,
+                default=current.get(CONF_INCLUDE_HISTORY, True),
+            ): selector.BooleanSelector(),
+        }
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(_filter_schema(self.hass, current)),
+            data_schema=vol.Schema(schema),
             errors=errors,
         )
