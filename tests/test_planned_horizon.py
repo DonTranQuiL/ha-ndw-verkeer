@@ -6,7 +6,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.ndw_verkeer.const import normalize_planned_horizon_days
+from custom_components.ndw_verkeer.const import (
+    CONF_PLANNED_HORIZON_DAYS,
+    normalize_planned_horizon_days,
+)
 from custom_components.ndw_verkeer.coordinator import filter_planned_horizon
 
 NOW = datetime(2026, 12, 9, 20, 30, tzinfo=UTC)
@@ -113,3 +116,22 @@ def test_filter_does_not_mutate_items() -> None:
 )
 def test_normalize_planned_horizon_days(raw, expected) -> None:
     assert normalize_planned_horizon_days(raw) == expected
+
+
+def test_valid_horizon_edge_values() -> None:
+    from custom_components.ndw_verkeer.config_flow import _clean, _valid_horizon
+
+    assert _valid_horizon(None)
+    assert _valid_horizon("")
+    assert _valid_horizon(0)
+    assert _valid_horizon("365")
+    assert not _valid_horizon("abc")
+    assert not _valid_horizon(float("nan"))
+    assert not _valid_horizon(float("inf"))
+    assert not _valid_horizon(-1)
+    assert not _valid_horizon(1.5)
+    assert not _valid_horizon(366)
+    # A cleared field is stored as 0 (unlimited).
+    assert _clean({CONF_PLANNED_HORIZON_DAYS: None})[CONF_PLANNED_HORIZON_DAYS] == 0
+    assert _clean({CONF_PLANNED_HORIZON_DAYS: ""})[CONF_PLANNED_HORIZON_DAYS] == 0
+    assert _clean({CONF_PLANNED_HORIZON_DAYS: 7.0})[CONF_PLANNED_HORIZON_DAYS] == 7
