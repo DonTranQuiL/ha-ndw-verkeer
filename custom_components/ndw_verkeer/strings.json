@@ -49,7 +49,8 @@
           "location": "Custom location",
           "include_incidents": "Live incidents (accidents, broken-down vehicles, jams)",
           "scan_interval": "Planning feed update interval (seconds, minimum 900)",
-          "include_history": "Legacy history attribute (1.0 dashboards, deprecated)"
+          "include_history": "Legacy history attribute (1.0 dashboards, deprecated)",
+          "planned_horizon_days": "Planned works horizon (days, 0 = unlimited)"
         },
         "data_description": {
           "radius_km": "Shows road works, closures and events within this distance of the location, measured to the works itself (points and road segments).",
@@ -59,7 +60,8 @@
           "location": "Only used when \"Use the home location\" is off.",
           "include_incidents": "Adds NDW's live feed (actueel beeld), checked every 5 minutes.",
           "scan_interval": "NDW renews the national planning feed every 15 minutes, so a shorter interval is not useful. Unchanged feeds cost almost nothing (HTTP 304).",
-          "include_history": "Includes the legacy history attribute (a copy of items without the first entry) for 1.0 dashboards. Deprecated and off by default for new installs; turn off to reduce frontend state size."
+          "include_history": "Includes the legacy history attribute (a copy of items without the first entry) for 1.0 dashboards. Deprecated and off by default for new installs; turn off to reduce frontend state size.",
+          "planned_horizon_days": "Limits the items attribute to active situations plus planned works starting within this many days. 0 = unlimited (default, all planned works). The counts (count, active_count, near_count) always use the full list."
         }
       }
     },
@@ -68,7 +70,8 @@
       "invalid_scan_interval": "The update interval must be between 900 and 86400 seconds.",
       "radius_or_terms": "Set a radius, search terms, or both.",
       "no_home_location": "Home Assistant has no home location. Set it under Settings > System > General, or use a custom location.",
-      "no_location": "Choose a custom location."
+      "no_location": "Choose a custom location.",
+      "invalid_planned_horizon": "The planned works horizon must be a whole number of days between 0 and 365."
     }
   },
   "entity": {

@@ -37,6 +37,7 @@ from .const import (
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
     CONF_NEAR_KM,
+    CONF_PLANNED_HORIZON_DAYS,
     CONF_RADIUS_KM,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
@@ -49,6 +50,7 @@ from .const import (
     LIVE_SCAN_INTERVAL,
     STORAGE_VERSION,
     VILD_FILE,
+    normalize_planned_horizon_days,
     normalize_scan_interval,
 )
 from .datex import (
@@ -175,6 +177,35 @@ def publish_item(item: dict[str, Any], now: datetime) -> dict[str, Any]:
     return out
 
 
+def within_planned_horizon(
+    item: dict[str, Any], horizon_end: datetime, now: datetime
+) -> bool:
+    """Whether a published item stays in ``items`` with a planned horizon.
+
+    Kept: every active situation, every situation without a start time, and
+    every situation that has already started or starts at or before
+    ``horizon_end``. ``start_iso`` is the local ISO time published for the
+    item; ``parse_dt`` turns it (and any offset) into aware UTC, so the
+    comparison with the aware UTC ``now``/``horizon_end`` is safe.
+    """
+    if item.get("active"):
+        return True
+    start = parse_dt(item.get("start_iso"))
+    if start is None:
+        return True
+    return start <= now or start <= horizon_end
+
+
+def filter_planned_horizon(
+    items: list[dict[str, Any]], days: int, now: datetime
+) -> list[dict[str, Any]]:
+    """Items for the ``items`` attribute; ``days`` <= 0 returns them all."""
+    if days <= 0:
+        return items
+    horizon_end = now + timedelta(days=days)
+    return [i for i in items if within_planned_horizon(i, horizon_end, now)]
+
+
 class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
     """Fetch, filter and merge the NDW feeds for one config entry."""
 
@@ -190,6 +221,9 @@ class NDWVerkeerCoordinator(DataUpdateCoordinator[NDWData]):
         self.near_km = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
         self.include_incidents = bool(options.get(CONF_INCLUDE_INCIDENTS, True))
         self.include_history = bool(options.get(CONF_INCLUDE_HISTORY, True))
+        self.planned_horizon_days = normalize_planned_horizon_days(
+            options.get(CONF_PLANNED_HORIZON_DAYS)
+        )
         self.scan_interval = normalize_scan_interval(options.get(CONF_SCAN_INTERVAL))
         self.home = self._resolve_home(hass, options)
         self._vild = vild

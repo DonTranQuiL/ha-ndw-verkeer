@@ -49,7 +49,8 @@
           "location": "Eigen locatie",
           "include_incidents": "Live incidenten (ongevallen, pechgevallen, files)",
           "scan_interval": "Update-interval planningsfeed (seconden, minimaal 900)",
-          "include_history": "Verouderd history-attribuut (1.0-dashboards, uitgefaseerd)"
+          "include_history": "Verouderd history-attribuut (1.0-dashboards, uitgefaseerd)",
+          "planned_horizon_days": "Horizon geplande werkzaamheden (dagen, 0 = onbeperkt)"
         },
         "data_description": {
           "radius_km": "Toont wegwerkzaamheden, afsluitingen en evenementen binnen deze afstand van de locatie, gemeten tot het werk zelf (punten en wegvakken).",
@@ -59,7 +60,8 @@
           "location": "Wordt alleen gebruikt als \"Thuislocatie gebruiken\" uit staat.",
           "include_incidents": "Voegt de live feed van het NDW (actueel beeld) toe, elke 5 minuten gecontroleerd.",
           "scan_interval": "Het NDW ververst de landelijke planningsfeed elke 15 minuten, dus een korter interval heeft geen zin. Ongewijzigde feeds kosten bijna niets (HTTP 304).",
-          "include_history": "Voegt het oude history-attribuut toe (een kopie van items zonder het eerste item) voor 1.0-dashboards. Uitgefaseerd en standaard uit bij nieuwe installaties; zet uit om de hoeveelheid data naar het dashboard te verkleinen."
+          "include_history": "Voegt het oude history-attribuut toe (een kopie van items zonder het eerste item) voor 1.0-dashboards. Uitgefaseerd en standaard uit bij nieuwe installaties; zet uit om de hoeveelheid data naar het dashboard te verkleinen.",
+          "planned_horizon_days": "Beperkt het items-attribuut tot actieve meldingen plus geplande werkzaamheden die binnen dit aantal dagen beginnen. 0 = onbeperkt (standaard, alle geplande werkzaamheden). De tellingen (count, active_count, near_count) gebruiken altijd de volledige lijst."
         }
       }
     },
@@ -68,7 +70,8 @@
       "invalid_scan_interval": "Het update-interval moet tussen 900 en 86400 seconden liggen.",
       "radius_or_terms": "Stel een straal in, zoektermen, of allebei.",
       "no_home_location": "Home Assistant heeft geen thuislocatie. Stel die in onder Instellingen > Systeem > Algemeen, of gebruik een eigen locatie.",
-      "no_location": "Kies een eigen locatie."
+      "no_location": "Kies een eigen locatie.",
+      "invalid_planned_horizon": "De horizon voor geplande werkzaamheden moet een heel aantal dagen tussen 0 en 365 zijn."
     }
   },
   "entity": {

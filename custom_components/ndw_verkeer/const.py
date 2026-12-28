@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Final
 
 DOMAIN: Final = "ndw_verkeer"
@@ -19,6 +20,7 @@ CONF_USE_HOME: Final = "use_home_location"
 CONF_LOCATION: Final = "location"
 CONF_INCLUDE_INCIDENTS: Final = "include_incidents"
 CONF_INCLUDE_HISTORY: Final = "include_history"
+CONF_PLANNED_HORIZON_DAYS: Final = "planned_horizon_days"
 
 # Defaults. NDW regenerates the planning feed every 15 minutes, so polling it
 # faster than that only produces fresh 13 MB downloads; the small live feeds
@@ -32,6 +34,9 @@ LEGACY_DEFAULT_SCAN_INTERVAL: Final = 18000
 DEFAULT_RADIUS_KM: Final = 10.0
 DEFAULT_NEAR_KM: Final = 1.0
 DEFAULT_INCLUDE_HISTORY: Final = False
+# 0 = unlimited: items keeps every planned work, as before 1.3.
+DEFAULT_PLANNED_HORIZON_DAYS: Final = 0
+MAX_PLANNED_HORIZON_DAYS: Final = 365
 MAX_RADIUS_KM: Final = 100.0
 FETCH_TIMEOUT: Final = 180
 
@@ -77,3 +82,20 @@ def normalize_scan_interval(raw: Any) -> int:
     if scan == LEGACY_DEFAULT_SCAN_INTERVAL or scan > MAX_SCAN_INTERVAL:
         return DEFAULT_SCAN_INTERVAL
     return max(scan, MIN_SCAN_INTERVAL)
+
+
+def normalize_planned_horizon_days(raw: Any) -> int:
+    """planned_horizon_days option -> whole days in [0, MAX]; 0 = unlimited.
+
+    Missing or invalid values mean unlimited, so entries saved before 1.3
+    keep the full items list.
+    """
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_PLANNED_HORIZON_DAYS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_PLANNED_HORIZON_DAYS
+    if not math.isfinite(value):
+        return DEFAULT_PLANNED_HORIZON_DAYS
+    return min(max(int(value), 0), MAX_PLANNED_HORIZON_DAYS)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import voluptuous as vol
@@ -20,16 +21,19 @@ from .const import (
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
     CONF_NEAR_KM,
+    CONF_PLANNED_HORIZON_DAYS,
     CONF_RADIUS_KM,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
     CONF_USE_HOME,
     DEFAULT_INCLUDE_HISTORY,
     DEFAULT_NEAR_KM,
+    DEFAULT_PLANNED_HORIZON_DAYS,
     DEFAULT_RADIUS_KM,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     ENTRY_VERSION,
+    MAX_PLANNED_HORIZON_DAYS,
     MAX_RADIUS_KM,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
@@ -45,6 +49,7 @@ OPTION_KEYS = (
     CONF_INCLUDE_INCIDENTS,
     CONF_SCAN_INTERVAL,
     CONF_INCLUDE_HISTORY,
+    CONF_PLANNED_HORIZON_DAYS,
 )
 
 
@@ -118,7 +123,26 @@ def _validate(hass: HomeAssistant, user_input: dict[str, Any]) -> dict[str, str]
     scan = int(user_input.get(CONF_SCAN_INTERVAL) or 0)
     if not MIN_SCAN_INTERVAL <= scan <= MAX_SCAN_INTERVAL:
         errors[CONF_SCAN_INTERVAL] = "invalid_scan_interval"
+    if CONF_PLANNED_HORIZON_DAYS in user_input and not _valid_horizon(
+        user_input[CONF_PLANNED_HORIZON_DAYS]
+    ):
+        errors[CONF_PLANNED_HORIZON_DAYS] = "invalid_planned_horizon"
     return errors
+
+
+def _valid_horizon(raw: Any) -> bool:
+    """Whole number of days from 0 (unlimited) to MAX_PLANNED_HORIZON_DAYS."""
+    if raw is None or raw == "":
+        return True
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return False
+    return (
+        math.isfinite(value)
+        and value.is_integer()
+        and 0 <= value <= MAX_PLANNED_HORIZON_DAYS
+    )
 
 
 def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
@@ -135,6 +159,13 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     options[CONF_NEAR_KM] = float(options.get(CONF_NEAR_KM, DEFAULT_NEAR_KM))
     if CONF_INCLUDE_HISTORY in options:
         options[CONF_INCLUDE_HISTORY] = bool(options[CONF_INCLUDE_HISTORY])
+    if CONF_PLANNED_HORIZON_DAYS in options:
+        raw = options[CONF_PLANNED_HORIZON_DAYS]
+        options[CONF_PLANNED_HORIZON_DAYS] = (
+            DEFAULT_PLANNED_HORIZON_DAYS
+            if raw is None or raw == ""
+            else int(float(raw))
+        )
     return options
 
 
@@ -196,6 +227,20 @@ class NDWVerkeerOptionsFlow(OptionsFlow):
                 CONF_INCLUDE_HISTORY,
                 default=current.get(CONF_INCLUDE_HISTORY, True),
             ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_PLANNED_HORIZON_DAYS,
+                default=current.get(
+                    CONF_PLANNED_HORIZON_DAYS, DEFAULT_PLANNED_HORIZON_DAYS
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=MAX_PLANNED_HORIZON_DAYS,
+                    step=1,
+                    unit_of_measurement="d",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
         }
         return self.async_show_form(
             step_id="init",
