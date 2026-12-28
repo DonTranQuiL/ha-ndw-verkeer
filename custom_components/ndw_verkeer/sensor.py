@@ -13,8 +13,9 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
-from .coordinator import NDWConfigEntry, NDWVerkeerCoordinator
+from .coordinator import NDWConfigEntry, NDWVerkeerCoordinator, filter_planned_horizon
 from .entity import NDWEntity
 
 PARALLEL_UPDATES = 0
@@ -45,7 +46,8 @@ async def async_setup_entry(
 class NDWMainSensor(NDWEntity, SensorEntity):
     """Master sensor: state = type of the first item (1.0.x compatible).
 
-    ``items`` holds the full filtered list for the dashboard card.
+    ``items`` holds the full filtered list for the dashboard card, unless the
+    optional ``planned_horizon_days`` option hides far-future planned works.
     """
 
     _attr_name = None
@@ -72,7 +74,11 @@ class NDWMainSensor(NDWEntity, SensorEntity):
             "radius_km": self.coordinator.radius_km
             if self.coordinator.home is not None
             else 0,
-            "items": items,
+            # Optional horizon (default 0 = unlimited). Only this attribute is
+            # shortened; the counts above and the state stay on the full list.
+            "items": filter_planned_horizon(
+                items, self.coordinator.planned_horizon_days, dt_util.utcnow()
+            ),
             "incidents": data.incidents,
             # For the Lovelace card: where "home" is, what counts as nearby
             # and how the last check of every feed went.

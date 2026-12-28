@@ -139,6 +139,7 @@ Go to **Settings > Devices & services > Add integration** and search for **NDW V
 | Custom location | home | Only used when *Use the home location* is off. |
 | Live incidents | on | Adds the live incidents feed (checked every 5 minutes). |
 | Update interval (s) | 3600 | How often the large planning feed is checked. Minimum 900: NDW renews it every 15 minutes. Road closures and live incidents are checked every 5 minutes. |
+| Planned works horizon (days) | 0 | Options only (**Configure**). `0` = unlimited: `items` keeps every planned work, as before. With a value from 1 to 365, `items` keeps all active situations and planned works that start within that many days. `count`, `active_count` and `near_count` always count the full list, and the `start`/`end` fields are unchanged. |
 
 You need either a radius or at least one search term.
 
@@ -164,9 +165,9 @@ All entities belong to one device, *NDW Verkeer (&lt;instance&gt;)*.
 
 | Attribute | Content |
 | :--- | :--- |
-| `items` | All situations, sorted by start. Used by the card. |
+| `items` | All situations, sorted by start. Used by the card. With the optional *Planned works horizon* set, far-future planned works are left out (active situations are always kept). |
 | `incidents` | Live incidents, nearest first. |
-| `count`, `active_count`, `near_count`, `radius_km`, `near_km` | Totals, the radius and the nearby distance. |
+| `count`, `active_count`, `near_count`, `radius_km`, `near_km` | Totals, the radius and the nearby distance. The totals always use the full list, also when a planned works horizon shortens `items`. |
 | `status`, `last_success`, `feeds` | `ok` / `partial` / `error`, the time of the last good update and per feed `fresh` / `unchanged` (HTTP 304) / `error` with HTTP status, error and times. Also on the *last update status* sensor. |
 | `home_latitude`, `home_longitude` | The point the radius is measured from (used by the card map). |
 | `history` | Optional legacy attribute for 1.0 dashboards (`items` without the first one). Deprecated; off by default for new installs, on for existing installs (toggle in the integration options). |

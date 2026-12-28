@@ -6,7 +6,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.ndw_verkeer.const import CONF_INCLUDE_HISTORY, DOMAIN
+from custom_components.ndw_verkeer.const import (
+    CONF_INCLUDE_HISTORY,
+    CONF_PLANNED_HORIZON_DAYS,
+    DOMAIN,
+)
 
 from .conftest import make_entry, mock_feeds, options
 
@@ -148,3 +152,104 @@ async def test_main_sensor_history_toggle(
     await hass.async_block_till_done()
     state = hass.states.get("sensor.ndw_verkeer_kerkrade")
     assert state.attributes["history"] == state.attributes["items"][1:]
+
+
+def _ids(items):
+    return [i["id"] for i in items]
+
+
+async def test_planned_horizon_default_keeps_all_items(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """Without the option (existing installs) items is the full list."""
+    entry = await _setup(hass, aioclient_mock)
+    assert CONF_PLANNED_HORIZON_DAYS not in entry.options
+    attrs = hass.states.get("sensor.ndw_verkeer_kerkrade").attributes
+    assert attrs["count"] == len(attrs["items"]) == 6
+    assert "NDW03_577352" in _ids(attrs["items"])  # starts June 2027
+
+
+async def test_planned_horizon_zero_keeps_all_items(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """Explicit 0 means unlimited, exactly like the default."""
+    await _setup(hass, aioclient_mock, **{CONF_PLANNED_HORIZON_DAYS: 0})
+    attrs = hass.states.get("sensor.ndw_verkeer_kerkrade").attributes
+    assert attrs["count"] == len(attrs["items"]) == 6
+
+
+async def test_planned_horizon_filters_items_but_not_counts(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """7 and 14 days drop the June 2027 work; counts stay on the full list."""
+    entry = await _setup(hass, aioclient_mock)
+    for days in (7, 14):
+        mock_feeds(aioclient_mock, status=304, live_status=304)
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], options(**{CONF_PLANNED_HORIZON_DAYS: days})
+        )
+        await hass.async_block_till_done()
+        assert entry.options[CONF_PLANNED_HORIZON_DAYS] == days
+        state = hass.states.get("sensor.ndw_verkeer_kerkrade")
+        attrs = state.attributes
+        ids = _ids(attrs["items"])
+        assert "NDW03_577352" not in ids, days
+        # Planned work starting tomorrow stays inside 7 and 14 days.
+        assert "RWS01_M1193761_MAIN" in ids, days
+        # Every active situation is kept.
+        full = entry.runtime_data.data.items
+        assert {i["id"] for i in full if i["active"]} <= set(ids), days
+        assert len(attrs["items"]) == 5, days
+        # Counts and the active sensor still reflect the full list.
+        assert attrs["count"] == len(full) == 6, days
+        assert attrs["active_count"] == sum(1 for i in full if i["active"]), days
+        assert attrs["near_count"] == sum(1 for i in full if i.get("near")), days
+        assert hass.states.get(
+            "sensor.ndw_verkeer_kerkrade_active_situations"
+        ).state == str(attrs["active_count"])
+        # Legacy history keeps the full list (items[1:] of all situations).
+        assert attrs["history"] == full[1:], days
+        # start/end (and the ISO pair) are untouched on every kept item.
+        by_id = {i["id"]: i for i in full}
+        for item in attrs["items"]:
+            assert item == by_id[item["id"]], days
+            for key in ("start", "end", "start_iso", "end_iso"):
+                assert key in item, days
+    # Back to 0 restores the full items list.
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], options(**{CONF_PLANNED_HORIZON_DAYS: 0})
+    )
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.ndw_verkeer_kerkrade").attributes
+    assert attrs["count"] == len(attrs["items"]) == 6
+
+
+async def test_planned_horizon_long_horizon_keeps_far_future(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """A horizon past June 2027 keeps the far-future planned work."""
+    await _setup(hass, aioclient_mock, **{CONF_PLANNED_HORIZON_DAYS: 365})
+    attrs = hass.states.get("sensor.ndw_verkeer_kerkrade").attributes
+    assert "NDW03_577352" in _ids(attrs["items"])
+    assert len(attrs["items"]) == 6
+
+
+async def test_planned_horizon_via_options_flow(
+    hass: HomeAssistant, aioclient_mock, home, frozen_now
+) -> None:
+    """Setting the horizon in the options flow shortens items after reload."""
+    entry = await _setup(hass, aioclient_mock)
+    mock_feeds(aioclient_mock, status=304, live_status=304)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], options(**{CONF_PLANNED_HORIZON_DAYS: 7})
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_PLANNED_HORIZON_DAYS] == 7
+    assert entry.version == 3
+    attrs = hass.states.get("sensor.ndw_verkeer_kerkrade").attributes
+    assert "NDW03_577352" not in _ids(attrs["items"])
+    assert attrs["count"] == 6

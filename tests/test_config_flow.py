@@ -12,6 +12,7 @@ from custom_components.ndw_verkeer.const import (
     CONF_INCLUDE_HISTORY,
     CONF_INSTANCE_NAME,
     CONF_LOCATION,
+    CONF_PLANNED_HORIZON_DAYS,
     CONF_RADIUS_KM,
     CONF_SCAN_INTERVAL,
     CONF_SEARCH_TERMS,
@@ -159,3 +160,81 @@ async def test_options_flow_history_toggle(hass: HomeAssistant, home) -> None:
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert new_entry.options[CONF_INCLUDE_HISTORY] is True
+
+
+def _schema_default(form, key):
+    marker = next(k for k in form["data_schema"].schema if k.schema == key)
+    return marker.default()
+
+
+async def test_options_flow_planned_horizon(hass: HomeAssistant, home) -> None:
+    """planned_horizon_days defaults to 0 (unlimited) and is stored as int."""
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    assert CONF_PLANNED_HORIZON_DAYS not in entry.options
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        assert _schema_default(form, CONF_PLANNED_HORIZON_DAYS) == 0
+        # Saving without touching it stores 0 and keeps the entry version.
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], options()
+        )
+        await hass.async_block_till_done()
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.options[CONF_PLANNED_HORIZON_DAYS] == 0
+        assert entry.version == 3
+
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], options(**{CONF_PLANNED_HORIZON_DAYS: 7.0})
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_PLANNED_HORIZON_DAYS] == 7
+    assert isinstance(entry.options[CONF_PLANNED_HORIZON_DAYS], int)
+
+
+async def test_options_flow_planned_horizon_keeps_saved_value(
+    hass: HomeAssistant, home
+) -> None:
+    entry = make_entry(**{CONF_PLANNED_HORIZON_DAYS: 14})
+    entry.add_to_hass(hass)
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        assert _schema_default(form, CONF_PLANNED_HORIZON_DAYS) == 14
+
+
+async def test_options_flow_planned_horizon_rejects_invalid(
+    hass: HomeAssistant, home
+) -> None:
+    """Negative, fractional and too large horizons are rejected."""
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    with patch("custom_components.ndw_verkeer.async_setup_entry", return_value=True):
+        for bad in (-1, 2.5, 366):
+            form = await hass.config_entries.options.async_init(entry.entry_id)
+            try:
+                result = await hass.config_entries.options.async_configure(
+                    form["flow_id"], options(**{CONF_PLANNED_HORIZON_DAYS: bad})
+                )
+            except InvalidData:
+                # The number selector itself refuses values outside 0..365.
+                hass.config_entries.options.async_abort(form["flow_id"])
+                continue
+            assert result["type"] is FlowResultType.FORM, bad
+            assert result["errors"] == {
+                CONF_PLANNED_HORIZON_DAYS: "invalid_planned_horizon"
+            }, bad
+            hass.config_entries.options.async_abort(form["flow_id"])
+    assert CONF_PLANNED_HORIZON_DAYS not in entry.options
+
+
+async def test_user_flow_does_not_ask_planned_horizon(
+    hass: HomeAssistant, home
+) -> None:
+    """New installs are not asked; the option stays unlimited until configured."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    keys = {k.schema for k in result["data_schema"].schema}
+    assert CONF_PLANNED_HORIZON_DAYS not in keys
